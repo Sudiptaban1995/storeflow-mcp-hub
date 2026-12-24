@@ -51,7 +51,7 @@ ${JSON.stringify(sources, null, 2)}
 `;
 
   const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     contents: prompt,
   });
 
@@ -76,7 +76,7 @@ Match SKU codes to SKU-101..SKU-107 whenever possible. Return JSON only.
 `;
 
   const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     contents: [
       { inlineData: { data: base64, mimeType } },
       { text: prompt },
