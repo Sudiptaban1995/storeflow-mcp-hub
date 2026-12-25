@@ -7,6 +7,15 @@ import "dotenv/config";
 import { ordsRequest } from "./db.js";
 import { callMcpTool, generateStatement, extractInvoiceFromFile } from "./orchestrator.js";
 import { sendApprovalAlerts } from "./notify.js";
+import {
+  authenticateUser,
+  recordLoginForRole,
+  hasAssociateLoggedInToday,
+  listUsers,
+  createUser,
+  deleteUser,
+} from "./auth.js";
+import { pollGmailForInvoices } from "./invoice_watcher.js";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -16,10 +25,19 @@ app.use(express.static("public"));
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 
-const DEMO_USERS = [
-  { id: 1, email: "manager@store.com", password: "manager123", name: "Sudipta (Manager)", role: "manager" },
-  { id: 2, email: "associate@store.com", password: "associate123", name: "Store Associate", role: "associate" },
-];
+function requireManager(req, res, next) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  if (!token) return res.status(401).json({ error: "Login required" });
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded.role !== "manager") return res.status(403).json({ error: "Manager access required" });
+    req.user = decoded;
+    next();
+  } catch {
+    res.status(401).json({ error: "Session expired" });
+  }
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -74,15 +92,65 @@ async function queueApprovalRequest({ requestedBy, title, actions = [], changes 
   return { created, token, notifyResults, summary };
 }
 
-app.post("/api/login", (req, res) => {
+// --- Auth & User Management (Oracle sf_users + bcrypt + Demo Fallback) ---
+app.post("/api/login", async (req, res) => {
   const { email, password } = req.body ?? {};
-  const user = DEMO_USERS.find((u) => u.email === email && u.password === password);
+  const user = await authenticateUser(email, password);
   if (!user) return res.status(401).json({ error: "Invalid email or password" });
-  const token = jwt.sign({ id: user.id, name: user.name, role: user.role }, JWT_SECRET, { expiresIn: "12h" });
-  res.json({ token, user: { id: user.id, name: user.name, role: user.role } });
+  recordLoginForRole(user.role);
+  const token = jwt.sign(
+    { id: user.id, name: user.name, role: user.role, email: user.email, authProvider: user.authProvider },
+    JWT_SECRET,
+    { expiresIn: "12h" }
+  );
+  res.json({ token, user });
 });
 
-// Task-specific AI Agent: answers queries directly OR queues CRUD actions for approval
+app.get("/api/me", (req, res) => {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  if (!token) return res.status(401).json({ error: "No token" });
+  try {
+    const user = jwt.verify(token, JWT_SECRET);
+    res.json({ user, associateLoggedInToday: hasAssociateLoggedInToday() });
+  } catch {
+    res.status(401).json({ error: "Session expired" });
+  }
+});
+
+app.get("/api/users", requireManager, async (_req, res) => {
+  try {
+    const items = await listUsers();
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/users", requireManager, async (req, res) => {
+  try {
+    const user = await createUser(req.body ?? {});
+    res.status(201).json({ user });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/users/:id", requireManager, async (req, res) => {
+  try {
+    await deleteUser(req.params.id);
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/invoices/poll-gmail", requireManager, async (_req, res) => {
+  const result = await pollGmailForInvoices(queueApprovalRequest);
+  res.json(result);
+});
+
+// --- Command Hub AI Agent (Query + Mandatory-Field CRUD) ---
 app.post("/api/statement", async (req, res) => {
   try {
     const { question, requestedBy = "Store User" } = req.body ?? {};
@@ -109,7 +177,7 @@ app.post("/api/statement", async (req, res) => {
   }
 });
 
-// Live Inventory from MCP
+// --- Inventory & Excel Bulk Upload ---
 app.get("/api/inventory", async (_req, res) => {
   try {
     const items = await callMcpTool("mcp/inventory.js", "get_stock_levels");
@@ -119,7 +187,6 @@ app.get("/api/inventory", async (_req, res) => {
   }
 });
 
-// Download Excel (.xlsx) Template for Mass CRUD Upload
 app.get("/api/inventory/template", (_req, res) => {
   const rows = [
     { action: "CREATE", sku: "SKU-1100", name: "Laser Printer Pro", category: "Printer", qty: 10, reorder_level: 5, unit_price: 12999 },
@@ -136,7 +203,6 @@ app.get("/api/inventory/template", (_req, res) => {
   res.send(buf);
 });
 
-// Parse uploaded Excel (.xlsx / .csv) into validated CRUD actions for preview
 app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No Excel/CSV file uploaded" });
@@ -184,7 +250,7 @@ app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
   }
 });
 
-// Live Requests / Tracker Queue from MCP
+// --- Requests & Invoice Upload ---
 app.get("/api/requests", async (_req, res) => {
   try {
     const items = await callMcpTool("mcp/approvals.js", "list_requests");
@@ -194,7 +260,6 @@ app.get("/api/requests", async (_req, res) => {
   }
 });
 
-// Upload Invoice PDF / Image -> Gemini Vision + Live SKU check
 app.post("/api/upload-invoice", upload.single("invoice"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
@@ -206,7 +271,6 @@ app.post("/api/upload-invoice", upload.single("invoice"), async (req, res) => {
   }
 });
 
-// Submit Request (stock delta, invoice, manual CRUD, or Excel bulk) -> Queue Approval + Alerts
 app.post("/api/requests", async (req, res) => {
   try {
     const { requestedBy = "Store Associate", title, actions = [], changes = [], amount = 0, invoice = null } = req.body ?? {};
@@ -218,7 +282,70 @@ app.post("/api/requests", async (req, res) => {
   }
 });
 
-// Execute Approved Request against Oracle AI DB
+// --- Slack File Upload Auto-Ingest (Invoice PDF / Image -> Manager Approval) ---
+const processedSlackFiles = new Set();
+
+app.post("/api/webhooks/slack", async (req, res) => {
+  // 1. Slack URL verification handshake
+  if (req.body?.type === "url_verification") {
+    return res.status(200).send(req.body.challenge);
+  }
+
+  // Acknowledge immediately so Slack doesn't retry
+  res.sendStatus(200);
+
+  const event = req.body?.event;
+  if (event?.type !== "file_shared" || !event.file_id) return;
+  if (!process.env.SLACK_BOT_TOKEN) {
+    console.warn("[SLACK_WATCHER] SLACK_BOT_TOKEN not set");
+    return;
+  }
+  if (processedSlackFiles.has(event.file_id)) return;
+  processedSlackFiles.add(event.file_id);
+
+  try {
+    // 2. Fetch file metadata
+    const infoRes = await fetch(`https://slack.com/api/files.info?file=${encodeURIComponent(event.file_id)}`, {
+      headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
+    });
+    const info = await infoRes.json();
+    const file = info.file;
+    if (!info.ok || !file) return;
+
+    // Only process PDFs & images
+    if (!/^(application\/pdf|image\/(png|jpeg|jpg))$/i.test(file.mimetype || "")) return;
+
+    // 3. Download file from Slack
+    const fileRes = await fetch(file.url_private_download || file.url_private, {
+      headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
+    });
+    if (!fileRes.ok) throw new Error(`Slack file download failed: ${fileRes.status}`);
+    const buffer = Buffer.from(await fileRes.arrayBuffer());
+
+    // 4. Parse with Gemini Vision & queue approval + Slack alert
+    const ext = await extractInvoiceFromFile(buffer, file.mimetype);
+    await queueApprovalRequest({
+      requestedBy: "Slack File Upload",
+      title: `Slack Invoice ${ext.invoiceNo || file.name} (${ext.vendor || "Vendor"})`,
+      changes: (ext.items || []).map((i) => ({
+        sku: i.sku,
+        delta: i.qtyDelta,
+        name: i.name,
+        category: i.category,
+        unitCost: i.unitCost,
+        exists: i.exists,
+      })),
+      amount: ext.total || 0,
+      invoice: ext,
+    });
+    console.log("[SLACK_WATCHER] Queued invoice:", ext.invoiceNo || file.name);
+  } catch (err) {
+    processedSlackFiles.delete(event.file_id);
+    console.error("[SLACK_WATCHER] Error:", err.message);
+  }
+});
+
+// --- Execute Approved Request against Oracle AI DB ---
 async function handleDecision(token, decision) {
   const list = await ordsRequest("/sf_approval_requests/?limit=1000");
   const row = (list.items ?? []).find((r) => r.token === token);
@@ -230,7 +357,6 @@ async function handleDecision(token, decision) {
   if (decision === "APPROVED") {
     const payload = JSON.parse(row.payload_json || "{}");
 
-    // 1. Structured CRUD actions (from Command Hub AI, manual Inventory buttons, or Excel bulk)
     for (const act of payload.actions ?? []) {
       if (act.type === "CREATE_SKU") {
         await callMcpTool("mcp/inventory.js", "create_sku", {
@@ -256,7 +382,6 @@ async function handleDecision(token, decision) {
       }
     }
 
-    // 2. Stock changes from invoices / quick buttons (auto-creates missing SKUs)
     for (const ch of payload.changes ?? []) {
       await callMcpTool("mcp/inventory.js", "apply_stock_delta", {
         sku: ch.sku,
@@ -267,7 +392,6 @@ async function handleDecision(token, decision) {
       });
     }
 
-    // 3. Invoice header row (non-fatal if duplicate invoiceNo)
     if (payload.invoice?.invoiceNo) {
       await callMcpTool("mcp/invoices.js", "post_invoice", {
         invoice_no: payload.invoice.invoiceNo,
@@ -298,7 +422,7 @@ async function handleDecision(token, decision) {
   return { status: 200, message: `Request APR-${row.id} ${decision}. Oracle AI DB updated.` };
 }
 
-// Safe confirmation page for Email / Slack / WhatsApp links
+// --- Safe confirmation page for Email / Slack / WhatsApp links ---
 app.get("/review/:token", async (req, res) => {
   try {
     const token = req.params.token;
@@ -397,3 +521,7 @@ for (const action of ["approve", "reject"]) {
 
 const port = process.env.PORT || 3000;
 app.listen(port, "0.0.0.0", () => console.log(`✅ StoreFlow MCP Hub running at http://localhost:${port}`));
+
+if (process.env.ENABLE_GMAIL_WATCHER === "true") {
+  setInterval(() => pollGmailForInvoices(queueApprovalRequest), 5 * 60 * 1000);
+}

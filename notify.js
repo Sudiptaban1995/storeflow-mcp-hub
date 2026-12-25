@@ -13,7 +13,7 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
   const results = { email: "skipped", slack: "skipped", whatsapp: "skipped" };
 
   // 1. Email (Gmail App Password) with 5s timeout so Render doesn't hang
-  if (process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MANAGER_EMAIL) {
+ if (process.env.ENABLE_EMAIL_ALERTS === "true" && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MANAGER_EMAIL) {
     try {
       const transporter = nodemailer.createTransport({
         service: "gmail",
