@@ -527,7 +527,7 @@
 
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
 
-    document.getElementById("sku-form").addEventListener("submit", async e => {
+document.getElementById("sku-form").addEventListener("submit", async e => {
       e.preventDefault();
       const mode = document.getElementById("sku-mode").value;
       const sku = document.getElementById("f-sku").value.trim().toUpperCase();
@@ -541,24 +541,31 @@
         ? { type: "CREATE_SKU", sku, name, category, qty, reorder_level, unit_price }
         : { type: "UPDATE_SKU", sku, name, category, qty, reorder_level, unit_price };
 
-      const r = await fetch("/api/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestedBy: currentUser?.name || "Associate",
-          title: `${mode === "CREATE" ? "Create" : "Update"} SKU ${sku} (${name})`,
-          actions: [action],
-          amount: qty * unit_price,
-        }),
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+      // Close popup right away so user isn't stuck waiting on alerts
       closeSkuModal();
-      toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
-      await refreshData();
-      switchTab("tracker");
-    });
+      toast(`Submitting ${mode === "CREATE" ? "create" : "update"} request for ${sku}...`);
 
+      try {
+        const r = await fetch("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestedBy: currentUser?.name || "Associate",
+            title: `${mode === "CREATE" ? "Create" : "Update"} SKU ${sku} (${name})`,
+            actions: [action],
+            amount: qty * unit_price,
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+        toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
+        await refreshData();
+        switchTab("tracker");
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+      }
+    });
+    
     document.getElementById("excel-parse-btn").addEventListener("click", async () => {
       const file = document.getElementById("excel-file").files?.[0];
       if (!file) return toast("Choose an .xlsx or .csv file first.", true);

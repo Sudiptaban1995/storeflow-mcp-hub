@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import "dotenv/config";
 
 export async function sendApprovalAlerts({ id, token, title, summary, amount }) {
-  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const base = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
   const reviewUrl = `${base}/review/${encodeURIComponent(token)}`;
   const formattedAmount = Number(amount).toLocaleString("en-IN");
   const textMsg =
@@ -12,12 +12,15 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
 
   const results = { email: "skipped", slack: "skipped", whatsapp: "skipped" };
 
-  // 1. Email (Gmail App Password)
+  // 1. Email (Gmail App Password) with 5s timeout so Render doesn't hang
   if (process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MANAGER_EMAIL) {
     try {
       const transporter = nodemailer.createTransport({
         service: "gmail",
         auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        connectionTimeout: 5000,
+        greetingTimeout: 5000,
+        socketTimeout: 5000,
       });
       await transporter.sendMail({
         from: process.env.SMTP_USER,
