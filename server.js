@@ -288,19 +288,31 @@ const processedSlackFiles = new Set();
 app.post("/api/webhooks/slack", async (req, res) => {
   // 1. Slack URL verification handshake
   if (req.body?.type === "url_verification") {
+    console.log("[SLACK_WATCHER] URL verification challenge received");
     return res.status(200).send(req.body.challenge);
+  }
+
+  // Skip duplicate Slack retries
+  if (req.headers["x-slack-retry-num"]) {
+    console.log("[SLACK_WATCHER] Skipping retry:", req.headers["x-slack-retry-num"]);
+    return res.sendStatus(200);
   }
 
   // Acknowledge immediately so Slack doesn't retry
   res.sendStatus(200);
 
   const event = req.body?.event;
+  console.log("[SLACK_WATCHER] event:", event?.type, "file_id:", event?.file_id);
   if (event?.type !== "file_shared" || !event.file_id) return;
+
   if (!process.env.SLACK_BOT_TOKEN) {
     console.warn("[SLACK_WATCHER] SLACK_BOT_TOKEN not set");
     return;
   }
-  if (processedSlackFiles.has(event.file_id)) return;
+  if (processedSlackFiles.has(event.file_id)) {
+    console.log("[SLACK_WATCHER] Already processed:", event.file_id);
+    return;
+  }
   processedSlackFiles.add(event.file_id);
 
   try {
@@ -309,11 +321,20 @@ app.post("/api/webhooks/slack", async (req, res) => {
       headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
     });
     const info = await infoRes.json();
+    if (!info.ok || !info.file) {
+      console.error("[SLACK_WATCHER] files.info error:", info.error);
+      processedSlackFiles.delete(event.file_id);
+      return;
+    }
+
     const file = info.file;
-    if (!info.ok || !file) return;
+    console.log("[SLACK_WATCHER] file:", file.name, "mime:", file.mimetype);
 
     // Only process PDFs & images
-    if (!/^(application\/pdf|image\/(png|jpeg|jpg))$/i.test(file.mimetype || "")) return;
+    if (!/^(application\/pdf|image\/(png|jpeg|jpg))$/i.test(file.mimetype || "")) {
+      console.log("[SLACK_WATCHER] Skipping unsupported mime:", file.mimetype);
+      return;
+    }
 
     // 3. Download file from Slack
     const fileRes = await fetch(file.url_private_download || file.url_private, {
