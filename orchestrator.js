@@ -42,42 +42,40 @@ export async function generateStatement(
   const sources = { inventory, invoices, approvals };
 
   const prompt = `
-You are StoreFlow AI, a task-specific store operations assistant backed by Oracle Autonomous AI DB.
+You are StoreFlow AI, a strict task-specific store operations assistant backed by Oracle Autonomous AI DB.
 Currency is ALWAYS Indian Rupees (₹), NEVER dollars ($).
 
 User message: "${question}"
 
-Decide if the user is asking for:
-- "QUERY": asking a question, count, filter, summary, or briefing (read-only). Answer ONLY what the user asked—do NOT force a generic executive summary unless they asked for a briefing/summary.
-- "ACTION": asking to CREATE a new SKU, UPDATE a SKU, INCREASE/DECREASE stock, or DELETE a SKU.
+Classify the message into EXACTLY ONE mode:
+1. "QUERY": read-only question, count, filter, summary, or briefing. Answer ONLY what was asked.
+2. "NEED_INFO": user wants to CREATE, UPDATE, DELETE, or adjust stock (CRUD), BUT one or more mandatory fields are missing from their message.
+   NEVER invent, assume, or fill default values for any missing field! Ask clearly for the missing fields and give one short example command they can type next.
+3. "ACTION": user explicitly provided ALL mandatory fields for the requested CRUD operation(s).
+
+Mandatory fields (DO NOT assume or invent any of these):
+- CREATE_SKU: sku, name, category, qty, unit_price, reorder_level
+- UPDATE_SKU: sku AND at least one field explicitly given to update (name, category, qty, reorder_level, or unit_price)
+- DELTA_STOCK: sku AND delta (exact signed quantity to add or subtract)
+- DELETE_SKU: sku (must exist in Live Oracle MCP Data inventory)
 
 Return STRICT JSON with this exact shape:
 {
-  "mode": "QUERY" | "ACTION",
+  "mode": "QUERY" | "NEED_INFO" | "ACTION",
+  "missingFields": ["list missing field names if mode=NEED_INFO"],
   "title": "Short title for approval request (only if mode=ACTION)",
-  "statement": "Concise direct answer (for QUERY) or summary of what will be queued for approval (for ACTION)",
+  "statement": "Direct answer (QUERY), clear list of missing required fields + example (NEED_INFO), or summary of queued action (ACTION)",
   "amount": 0,
-  "actions": [
-    {
-      "type": "CREATE_SKU" | "UPDATE_SKU" | "DELTA_STOCK" | "DELETE_SKU",
-      "sku": "SKU-1100",
-      "name": "optional product name",
-      "category": "optional category",
-      "qty": 10,
-      "delta": 10,
-      "reorder_level": 10,
-      "unit_price": 0
-    }
-  ]
+  "actions": []
 }
 
-Rules for ACTION:
-- Always uppercase sku.
-- For creating a new SKU use "CREATE_SKU" with qty, category, name (infer a clean name if omitted), reorder_level (default 10), unit_price (default 0).
-- For adding/removing stock on an existing SKU use "DELTA_STOCK" with signed "delta" (positive to add, negative to deduct).
-- For editing name/category/price/reorder/exact qty use "UPDATE_SKU".
-- For deleting a SKU use "DELETE_SKU".
-- If mode is "QUERY", return "actions": [].
+When mode is "ACTION", each item in "actions" must use:
+- CREATE_SKU: { "type": "CREATE_SKU", "sku": "UPPER", "name": "...", "category": "...", "qty": number, "reorder_level": number, "unit_price": number }
+- UPDATE_SKU: { "type": "UPDATE_SKU", "sku": "UPPER", ...only explicitly provided fields... }
+- DELTA_STOCK: { "type": "DELTA_STOCK", "sku": "UPPER", "delta": number }
+- DELETE_SKU: { "type": "DELETE_SKU", "sku": "UPPER" }
+
+When mode is "QUERY" or "NEED_INFO", "actions" MUST be [].
 
 Live Oracle MCP Data:
 ${JSON.stringify(sources, null, 2)}
@@ -90,12 +88,56 @@ ${JSON.stringify(sources, null, 2)}
   });
 
   const plan = JSON.parse(response.text);
+  const actions = Array.isArray(plan.actions) ? plan.actions : [];
+
+  // Hard JS guardrail: block ANY incomplete ACTION even if Gemini tries to fill defaults
+  const missing = [];
+  for (const a of actions) {
+    if (a.type === "CREATE_SKU") {
+      for (const field of ["sku", "name", "category", "qty", "unit_price", "reorder_level"]) {
+        if (a[field] === undefined || a[field] === null || String(a[field]).trim() === "") {
+          missing.push(`${field} (for CREATE ${a.sku || "new SKU"})`);
+        }
+      }
+    } else if (a.type === "UPDATE_SKU") {
+      if (!a.sku) missing.push("sku");
+      const hasChange = ["name", "category", "qty", "reorder_level", "unit_price"].some(
+        (f) => a[f] !== undefined && a[f] !== null && String(a[f]).trim() !== ""
+      );
+      if (!hasChange) missing.push("at least one field to update (name, category, qty, reorder_level, unit_price)");
+    } else if (a.type === "DELTA_STOCK") {
+      if (!a.sku) missing.push("sku");
+      if (a.delta === undefined || a.delta === null || Number.isNaN(Number(a.delta)) || Number(a.delta) === 0) {
+        missing.push("delta quantity (e.g. +10 or -2)");
+      }
+    } else if (a.type === "DELETE_SKU") {
+      if (!a.sku) missing.push("sku");
+      const exists = (inventory || []).some(
+        (item) => String(item.sku || "").toUpperCase() === String(a.sku || "").toUpperCase()
+      );
+      if (a.sku && !exists) missing.push(`valid existing SKU (${a.sku} not found in DB)`);
+    }
+  }
+
+  if (missing.length > 0) {
+    return {
+      mode: "NEED_INFO",
+      missingFields: missing,
+      title: "",
+      statement: `I can't submit this request yet. Please provide: **${missing.join(", ")}**.\n\nExample: **Create SKU-1100, Laser Printer, category Printer, qty 10, reorder 5, price 12999**`,
+      amount: 0,
+      actions: [],
+      sources,
+    };
+  }
+
   return {
     mode: plan.mode || "QUERY",
+    missingFields: plan.missingFields || [],
     title: plan.title || question,
     statement: plan.statement || "",
     amount: Number(plan.amount || 0),
-    actions: Array.isArray(plan.actions) ? plan.actions : [],
+    actions: plan.mode === "ACTION" ? actions : [],
     sources,
   };
 }
@@ -134,7 +176,6 @@ Keep the exact SKU code printed on the invoice (even if it is a new SKU not in e
 
   const parsed = JSON.parse(response.text);
 
-  // Enrich each line item with live Oracle AI DB stock quantity (detect new SKUs too)
   const enrichedItems = [];
   for (const item of parsed.items ?? []) {
     const skuCode = String(item.sku || "").trim().toUpperCase();
