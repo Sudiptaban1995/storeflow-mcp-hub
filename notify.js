@@ -3,12 +3,12 @@ import "dotenv/config";
 
 export async function sendApprovalAlerts({ id, token, title, summary, amount }) {
   const base = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
-  const approveUrl = `${base}/api/approvals/${token}/approve`;
-  const rejectUrl = `${base}/api/approvals/${token}/reject`;
+  const reviewUrl = `${base}/review/${encodeURIComponent(token)}`;
+  const formattedAmount = Number(amount).toLocaleString("en-IN");
   const textMsg =
     `StoreFlow AI Approval (${id})\n` +
-    `${title}\n${summary}\nValue: ₹${Number(amount).toLocaleString("en-IN")}\n` +
-    `Approve: ${approveUrl}\nReject: ${rejectUrl}`;
+    `${title}\n${summary}\nValue: ₹${formattedAmount}\n` +
+    `Review & Decide: ${reviewUrl}`;
 
   const results = { email: "skipped", slack: "skipped", whatsapp: "skipped" };
 
@@ -26,10 +26,9 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
         html: `
           <h3>${title}</h3>
           <p>${summary.replace(/\n/g, "<br/>")}</p>
-          <p><strong>Est. Value:</strong> ₹${Number(amount).toLocaleString("en-IN")}</p>
+          <p><strong>Est. Value:</strong> ₹${formattedAmount}</p>
           <p>
-            <a href="${approveUrl}" style="background:#059669;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;margin-right:8px;">Approve &amp; Update DB</a>
-            <a href="${rejectUrl}" style="background:#e11d48;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;">Reject</a>
+            <a href="${reviewUrl}" style="background:#0f172a;color:#fff;padding:10px 18px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:600;">Review &amp; Approve / Reject</a>
           </p>`,
       });
       results.email = "sent";
@@ -45,7 +44,7 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: `*StoreFlow AI Approval (${id})*\n>${title}\n>${summary}\n>Value: ₹${Number(amount).toLocaleString("en-IN")}\n<${approveUrl}|Approve>  |  <${rejectUrl}|Reject>`,
+          text: `*StoreFlow AI Approval (${id})*\n>${title}\n>${summary}\n>Value: ₹${formattedAmount}\n<${reviewUrl}|Review &amp; Approve / Reject>`,
         }),
       });
       results.slack = r.ok ? "sent" : `error: ${r.status}`;

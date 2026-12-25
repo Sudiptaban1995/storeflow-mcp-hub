@@ -105,9 +105,19 @@ app.post("/api/requests", async (req, res) => {
   }
 });
 
-// Helper to approve/reject from either Email/Slack/WA links (GET) or UI (POST)
+// Helper to escape HTML in confirmation page
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+// Helper to approve/reject from UI or confirmation page (POST only)
 async function handleDecision(token, decision) {
-  const list = await ordsRequest("/sf_approval_requests/");
+  const list = await ordsRequest("/sf_approval_requests/?limit=1000");
   const row = (list.items ?? []).find((r) => r.token === token);
   if (!row) return { status: 404, message: "Approval request not found." };
   if (row.status !== "PENDING") return { status: 400, message: `Already marked ${row.status}.` };
@@ -147,18 +157,93 @@ async function handleDecision(token, decision) {
     },
   });
 
-  return { status: 200, message: `Request ${row.id} ${decision}. Oracle AI DB updated.` };
+  return { status: 200, message: `Request APR-${row.id} ${decision}. Oracle AI DB updated.` };
 }
 
+// Safe confirmation page for Email / Slack / WhatsApp links (prevents bot auto-reject on GET)
+app.get("/review/:token", async (req, res) => {
+  try {
+    const token = req.params.token;
+    const list = await ordsRequest("/sf_approval_requests/");
+    const row = (list.items ?? []).find((r) => r.token === token);
+    if (!row) {
+      return res.status(404).send(`<h2>StoreFlow AI</h2><p>Approval request not found.</p><a href="/">Back to Dashboard</a>`);
+    }
+
+    const payload = JSON.parse(row.payload_json || "{}");
+    const changesHtml = (payload.changes ?? [])
+      .map((c) => `<li><strong>${escapeHtml(c.sku)}</strong>: ${c.delta > 0 ? "+" : ""}${escapeHtml(c.delta)} units</li>`)
+      .join("");
+    const isPending = row.status === "PENDING";
+    const safeToken = escapeHtml(token);
+
+    res.send(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>StoreFlow AI — Review APR-${escapeHtml(row.id)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; max-width: 440px; width: 100%; box-shadow: 0 6px 24px rgba(15,23,42,.08); }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: ${isPending ? "#fef3c7" : "#e2e8f0"}; color: ${isPending ? "#92400e" : "#334155"}; }
+    h2 { margin: 12px 0 6px; color: #0f172a; font-size: 20px; }
+    p { color: #475569; font-size: 14px; margin: 4px 0; }
+    ul { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px 12px 30px; margin: 16px 0; font-size: 14px; color: #0f172a; }
+    .row { display: flex; gap: 12px; margin-top: 20px; }
+    button { flex: 1; border: 0; border-radius: 10px; padding: 12px 16px; font-size: 15px; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .approve { background: #059669; color: #fff; }
+    .reject { background: #dc2626; color: #fff; }
+    #msg { margin-top: 16px; font-size: 14px; font-weight: 600; text-align: center; }
+    .back { display: block; text-align: center; margin-top: 18px; color: #2563eb; font-size: 13px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">APR-${escapeHtml(row.id)} · ${escapeHtml(row.status)}</span>
+    <h2>${escapeHtml(row.title)}</h2>
+    <p>Requested by: <strong>${escapeHtml(row.requested_by)}</strong></p>
+    <p>Total Value: <strong>₹${Number(row.amount || 0).toLocaleString("en-IN")}</strong></p>
+    ${changesHtml ? `<ul>${changesHtml}</ul>` : ""}
+    ${isPending ? `
+      <div class="row">
+        <button class="approve" onclick="decide('approve')">Approve</button>
+        <button class="reject" onclick="decide('reject')">Reject</button>
+      </div>
+    ` : `<p style="margin-top:16px;">This request is already <strong>${escapeHtml(row.status)}</strong>.</p>`}
+    <div id="msg"></div>
+    <a class="back" href="/">Open StoreFlow Dashboard</a>
+  </div>
+  <script>
+    async function decide(action) {
+      const msg = document.getElementById("msg");
+      document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      msg.style.color = "#334155";
+      msg.textContent = "Updating Oracle AI DB...";
+      const res = await fetch("/api/approvals/${safeToken}/" + action, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        msg.style.color = action === "approve" ? "#059669" : "#dc2626";
+        msg.textContent = data.message || ("Saved: " + action.toUpperCase());
+      } else {
+        msg.style.color = "#dc2626";
+        msg.textContent = data.message || data.error || "Could not update request.";
+      }
+    }
+  </script>
+</body>
+</html>`);
+  } catch (err) {
+    res.status(500).send(`Error: ${escapeHtml(err.message)}`);
+  }
+});
+
+// Redirect GET approve/reject links safely to confirmation page so bots cannot trigger them
 for (const action of ["approve", "reject"]) {
   const decision = action === "approve" ? "APPROVED" : "REJECTED";
-  app.get(`/api/approvals/:token/${action}`, async (req, res) => {
-    try {
-      const out = await handleDecision(req.params.token, decision);
-      res.status(out.status).send(`<h2>StoreFlow AI</h2><p>${out.message}</p><a href="/">Back to Dashboard</a>`);
-    } catch (err) {
-      res.status(500).send(`Error: ${err.message}`);
-    }
+  app.get(`/api/approvals/:token/${action}`, (req, res) => {
+    res.redirect(`/review/${encodeURIComponent(req.params.token)}`);
   });
   app.post(`/api/approvals/:token/${action}`, async (req, res) => {
     try {
@@ -171,4 +256,4 @@ for (const action of ["approve", "reject"]) {
 }
 
 const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`✅ StoreFlow MCP Hub running at http://localhost:${port}`));
+app.listen(port, "0.0.0.0", () => console.log(`✅ StoreFlow MCP Hub running at http://localhost:${port}`));

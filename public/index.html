@@ -60,7 +60,7 @@
           <button data-tab="inventory" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Inventory</button>
           <button data-tab="upload" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Upload Invoice</button>
           <button data-tab="tracker" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">My Requests</button>
-          <button id="nav-approvals" data-tab="approvals" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Approvals (<span id="pending-count">0</span>)</button>
+          <button id="nav-approvals" data-tab="approvals" class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Approvals (<span id="pending-count">0</span>)</button>
         </nav>
         <button id="logout-btn" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">Switch User</button>
       </div>
@@ -125,7 +125,10 @@
 
     <!-- TAB: MANAGER APPROVALS -->
     <section id="view-approvals" class="hidden space-y-4">
-      <h2 class="text-base font-bold">Pending Approvals Queue</h2>
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-bold">Pending Approvals Queue</h2>
+        <button type="button" onclick="refreshData()" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Refresh Live</button>
+      </div>
       <div id="approvals-list" class="space-y-4"></div>
     </section>
   </div>
@@ -138,13 +141,29 @@
     let pollTimer = null;
 
     const fmtINR = n => "₹" + Number(n || 0).toLocaleString("en-IN");
+    const isManager = () => currentUser?.role === "manager";
+    const normStatus = s => String(s || "").trim().toUpperCase();
 
-    function toast(msg) {
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    function formatStatement(text) {
+      return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    }
+
+    function toast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
+      el.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-xl text-xs font-medium text-white ${isError ? "bg-rose-600" : "bg-slate-900"}`;
       el.classList.remove("hidden");
       clearTimeout(toast._t);
-      toast._t = setTimeout(() => el.classList.add("hidden"), 3500);
+      toast._t = setTimeout(() => el.classList.add("hidden"), 4000);
     }
 
     function fillLogin(email, pass) {
@@ -153,27 +172,36 @@
     }
 
     function switchTab(id) {
+      if (id === "approvals" && !isManager()) id = "tracker";
+
       ["hub", "inventory", "upload", "tracker", "approvals"].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle("hidden", t !== id);
       });
+
       document.querySelectorAll(".tab-btn").forEach(b => {
         const active = b.dataset.tab === id;
-        b.className = `tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
+        const hideTab = b.id === "nav-approvals" && !isManager();
+        b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
       });
+
       if (id === "hub") renderChart();
     }
 
     async function refreshData() {
-      const [invRes, reqRes] = await Promise.all([
-        fetch("/api/inventory").then(r => r.json()),
-        fetch("/api/requests").then(r => r.json()),
-      ]);
-      inventory = invRes.items || [];
-      requests = (reqRes.items || []).sort((a, b) => (b.id || 0) - (a.id || 0));
-      renderInventory();
-      renderTracker();
-      renderApprovals();
-      renderChart();
+      try {
+        const [invRes, reqRes] = await Promise.all([
+          fetch("/api/inventory", { cache: "no-store" }).then(r => r.json()),
+          fetch("/api/requests", { cache: "no-store" }).then(r => r.json()),
+        ]);
+        inventory = invRes.items || [];
+        requests = (reqRes.items || []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        renderInventory();
+        renderTracker();
+        renderApprovals();
+        renderChart();
+      } catch (err) {
+        console.error("Refresh failed:", err);
+      }
     }
 
     function renderChart() {
@@ -203,8 +231,8 @@
           <td class="px-4 py-3 text-right tabular-nums text-slate-500">${i.reorder_level}</td>
           <td class="px-4 py-3 text-right tabular-nums">${fmtINR(i.unit_price)}</td>
           <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-            <button onclick="createStockReq('${i.sku}', '${i.name}', 15, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">+15 Restock</button>
-            <button onclick="createStockReq('${i.sku}', '${i.name}', -2, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">−2 Sale</button>
+            <button onclick="createStockReq('${i.sku}', '${i.name.replace(/'/g, "\\'")}', 15, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">+15 Restock</button>
+            <button onclick="createStockReq('${i.sku}', '${i.name.replace(/'/g, "\\'")}', -2, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">−2 Sale</button>
           </td>
         </tr>`).join("");
     }
@@ -222,20 +250,21 @@
         }),
       });
       const data = await r.json();
-      if (!r.ok) return toast("Error: " + data.error);
+      if (!r.ok) return toast("Error: " + data.error, true);
       toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
       await refreshData();
       switchTab("tracker");
     }
 
     function renderTracker() {
-      const pending = requests.filter(r => r.status === "PENDING").length;
+      const pending = requests.filter(r => normStatus(r.status) === "PENDING").length;
       document.getElementById("pending-count").textContent = pending;
 
       document.getElementById("tracker-list").innerHTML = requests.length ? requests.map(r => {
-        const isPending = r.status === "PENDING";
-        const isApproved = r.status === "APPROVED";
-        const isRejected = r.status === "REJECTED";
+        const stName = normStatus(r.status);
+        const isPending = stName === "PENDING";
+        const isApproved = stName === "APPROVED";
+        const isRejected = stName === "REJECTED";
         const stages = [
           { label: "Submitted", done: true },
           { label: "Alerts Sent", done: true },
@@ -248,9 +277,9 @@
             <div class="flex justify-between items-start mb-4 gap-2">
               <div>
                 <span class="font-mono text-xs font-bold text-slate-500">APR-${r.id}</span>
-                <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${isApproved ? "bg-emerald-50 text-emerald-700" : isRejected ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}">${r.status}</span>
-                <h3 class="text-sm font-bold mt-1">${r.title}</h3>
-                <p class="text-xs text-slate-500">By ${r.requested_by || "Associate"} &middot; ${fmtINR(r.amount)}</p>
+                <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${isApproved ? "bg-emerald-50 text-emerald-700" : isRejected ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}">${stName}</span>
+                <h3 class="text-sm font-bold mt-1">${escapeHtml(r.title)}</h3>
+                <p class="text-xs text-slate-500">By ${escapeHtml(r.requested_by || "Associate")} &middot; ${fmtINR(r.amount)}</p>
               </div>
             </div>
             <div class="flex items-start overflow-x-auto pb-1">
@@ -266,26 +295,53 @@
     }
 
     function renderApprovals() {
-      const pending = requests.filter(r => r.status === "PENDING");
-      document.getElementById("approvals-list").innerHTML = pending.length ? pending.map(r => `
-        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      const box = document.getElementById("approvals-list");
+      if (!isManager()) {
+        box.innerHTML = "";
+        return;
+      }
+      const pending = requests.filter(r => normStatus(r.status) === "PENDING");
+      box.innerHTML = pending.length ? pending.map(r => `
+        <div id="apr-card-${r.token}" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="text-xs font-mono text-slate-500">APR-${r.id} &middot; ${r.requested_by || "Associate"}</div>
-            <h3 class="text-base font-bold">${r.title}</h3>
-            <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${r.target_server}</p>
+            <div class="text-xs font-mono text-slate-500">APR-${r.id} &middot; ${escapeHtml(r.requested_by || "Associate")}</div>
+            <h3 class="text-base font-bold">${escapeHtml(r.title)}</h3>
+            <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${escapeHtml(r.target_server)}</p>
           </div>
           <div class="flex gap-2 shrink-0">
-            <button onclick="decide('${r.token}','approve')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Approve &amp; Update DB</button>
-            <button onclick="decide('${r.token}','reject')" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold">Reject</button>
+            <button onclick="decide('${r.token}','approve',this)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
+            <button onclick="decide('${r.token}','reject',this)" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
           </div>
         </div>`).join("") : `<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-400">No pending approvals.</div>`;
     }
 
-    async function decide(token, action) {
-      const r = await fetch(`/api/approvals/${token}/${action}`, { method: "POST" });
-      const data = await r.json();
-      toast(data.message || data.error);
-      await refreshData();
+    async function decide(token, action, btn) {
+      const card = document.getElementById(`apr-card-${token}`);
+      if (card) card.querySelectorAll("button").forEach(b => (b.disabled = true));
+
+      try {
+        const r = await fetch(`/api/approvals/${encodeURIComponent(token)}/${action}`, {
+          method: "POST",
+          cache: "no-store",
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          toast(data.message || data.error || "Update failed.", true);
+          if (card) card.querySelectorAll("button").forEach(b => (b.disabled = false));
+          await refreshData();
+          return;
+        }
+
+        // Remove immediately from local queue, then sync live from Oracle DB
+        requests = requests.filter(req => req.token !== token);
+        renderApprovals();
+        renderTracker();
+        toast(data.message || `Request ${action}d.`);
+        await refreshData();
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+        if (card) card.querySelectorAll("button").forEach(b => (b.disabled = false));
+      }
     }
 
     // Bindings
@@ -311,16 +367,16 @@
       document.getElementById("login-screen").classList.add("hidden");
       document.getElementById("app-shell").classList.remove("hidden");
       document.getElementById("role-pill").textContent = `${currentUser.name} (${currentUser.role})`;
-      document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${currentUser.role === "manager" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
-      document.getElementById("nav-approvals").classList.toggle("hidden", currentUser.role !== "manager");
+      document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
       await refreshData();
-      switchTab(currentUser.role === "manager" ? "hub" : "tracker");
+      switchTab(isManager() ? "hub" : "tracker");
       clearInterval(pollTimer);
       pollTimer = setInterval(refreshData, 8000);
     });
 
     document.getElementById("logout-btn").addEventListener("click", () => {
       clearInterval(pollTimer);
+      currentUser = null;
       document.getElementById("app-shell").classList.add("hidden");
       document.getElementById("login-screen").classList.remove("hidden");
     });
@@ -338,12 +394,12 @@
         body: JSON.stringify({ question: q }),
       });
       const data = await r.json();
-      box.textContent = data.statement || data.error;
+      box.innerHTML = formatStatement(data.statement || data.error);
     });
 
     document.getElementById("parse-btn").addEventListener("click", async () => {
       const file = document.getElementById("invoice-file").files?.[0];
-      if (!file) return toast("Select a PDF or image file first.");
+      if (!file) return toast("Select a PDF or image file first.", true);
       const box = document.getElementById("extracted-box");
       box.textContent = "Extracting line items with Gemini Vision & checking Oracle AI DB…";
       const form = new FormData();
@@ -354,16 +410,16 @@
       window._lastExtracted = ext;
       box.innerHTML = `
         <div class="space-y-3 text-slate-800">
-          <div class="flex justify-between font-bold"><span>${ext.invoiceNo} · ${ext.vendor}</span><span>${fmtINR(ext.total)}</span></div>
+          <div class="flex justify-between font-bold"><span>${escapeHtml(ext.invoiceNo)} · ${escapeHtml(ext.vendor)}</span><span>${fmtINR(ext.total)}</span></div>
           ${(ext.items || []).map(it => `
             <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between text-xs">
-              <span><strong>${it.sku}</strong> (+${it.qtyDelta} units)</span>
+              <span><strong>${escapeHtml(it.sku)}</strong> (+${it.qtyDelta} units)</span>
               <span class="font-bold text-emerald-700">${it.currentQty} → ${it.afterQty} units</span>
             </div>`).join("")}
           <button id="submit-inv-btn" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Submit Invoice for Approval</button>
         </div>`;
       document.getElementById("submit-inv-btn").addEventListener("click", async () => {
-        await fetch("/api/requests", {
+        const res = await fetch("/api/requests", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -374,6 +430,8 @@
             invoice: ext,
           }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return toast("Error: " + (data.error || "Could not submit invoice"), true);
         toast("Invoice queued & alerts sent via Email, Slack & WhatsApp!");
         await refreshData();
         switchTab("tracker");

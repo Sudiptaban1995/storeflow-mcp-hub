@@ -6,7 +6,7 @@ import { ordsRequest } from "../db.js";
 const server = new McpServer({ name: "approvals-server", version: "1.0.0" });
 
 server.tool("list_requests", "Lists all approval requests for the tracker and queue.", async () => {
-  const data = await ordsRequest("/sf_approval_requests/");
+  const data = await ordsRequest("/sf_approval_requests/?limit=1000");
   return { content: [{ type: "text", text: JSON.stringify(data.items ?? []) }] };
 });
 
