@@ -41,7 +41,6 @@
 
   <!-- MAIN APP -->
   <div id="app-shell" class="hidden max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-    <!-- Toast -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-medium"></div>
 
     <!-- Header -->
@@ -68,34 +67,73 @@
 
     <!-- TAB: COMMAND HUB -->
     <section id="view-hub" class="space-y-5">
+      <!-- KPI Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">Total SKUs</div>
+          <div id="kpi-skus" class="text-2xl font-bold tabular-nums mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">Total Units</div>
+          <div id="kpi-units" class="text-2xl font-bold tabular-nums mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm bg-amber-50/40">
+          <div class="text-xs font-semibold text-amber-700">Low Stock (&lt; 10)</div>
+          <div id="kpi-low" class="text-2xl font-bold tabular-nums text-amber-700 mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm bg-rose-50/40">
+          <div class="text-xs font-semibold text-rose-700">Out of Stock (0)</div>
+          <div id="kpi-zero" class="text-2xl font-bold tabular-nums text-rose-700 mt-1">0</div>
+        </div>
+      </div>
+
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
         <form id="ask-form" class="flex flex-col sm:flex-row gap-2.5">
-          <input id="ask-input" type="text" placeholder="Ask Gemini across all 3 MCP servers (e.g. 'Give me today's store briefing')" class="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
+          <input id="ask-input" type="text" placeholder="Ask a question OR command (e.g. 'How many SKUs have <10 stock?' or 'Create SKU-1100 printer qty 10')" class="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
           <button id="ask-btn" type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 shrink-0">Run MCP Hub</button>
         </form>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-5 gap-5">
-        <div class="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Unified AI Statement</h2>
-          <div id="statement-body" class="text-sm text-slate-700 whitespace-pre-line leading-relaxed">Click <strong>Run MCP Hub</strong> to query Inventory, Invoices, and Approvals MCP servers live.</div>
+        <div class="lg:col-span-3 space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">AI Response</h2>
+            <div id="statement-body" class="text-sm text-slate-700 whitespace-pre-line leading-relaxed">Ask anything about inventory, invoices, or approvals—or command Gemini to create, update, restock, or delete SKUs.</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Low Stock Watchlist (&lt; 10 Units)</h2>
+            <div id="low-stock-panel" class="space-y-2 text-sm text-slate-500">All SKUs currently have 10+ units.</div>
+          </div>
         </div>
         <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Live Stock vs Reorder</h2>
-          <div class="relative h-60 w-full"><canvas id="stock-chart"></canvas></div>
+          <div class="relative h-72 w-full"><canvas id="stock-chart"></canvas></div>
         </div>
       </div>
     </section>
 
-    <!-- TAB: INVENTORY -->
-    <section id="view-inventory" class="hidden">
+    <!-- TAB: INVENTORY (Manual CRUD + Excel Mass Upload) -->
+    <section id="view-inventory" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="openSkuModal('CREATE')" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">+ Create SKU</button>
+          <a href="/api/inventory/template" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Download Excel Template</a>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="excel-file" type="file" accept=".xlsx,.xls,.csv" class="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:text-xs file:font-semibold hover:file:bg-slate-200" />
+          <button id="excel-parse-btn" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Preview Mass Upload</button>
+        </div>
+      </div>
+
+      <div id="excel-preview" class="hidden bg-white rounded-2xl border border-indigo-200 p-4 shadow-sm space-y-3"></div>
+
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
         <table class="w-full text-sm text-left">
           <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
             <tr>
               <th class="px-4 py-3">SKU</th><th class="px-4 py-3">Product</th><th class="px-4 py-3">Category</th>
               <th class="px-4 py-3 text-right">Qty</th><th class="px-4 py-3 text-right">Reorder</th>
-              <th class="px-4 py-3 text-right">Price</th><th class="px-4 py-3 text-right">Request Update</th>
+              <th class="px-4 py-3 text-right">Price</th><th class="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody id="inv-tbody" class="divide-y divide-slate-100"></tbody>
@@ -109,7 +147,7 @@
         <h2 class="text-base font-bold">Upload Vendor Invoice PDF or Image</h2>
         <input id="invoice-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-900 file:text-white file:text-xs file:font-semibold hover:file:bg-slate-800" />
         <button id="parse-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Extract with Gemini Vision</button>
-        <p class="text-xs text-slate-500">Gemini extracts line items and immediately checks live Oracle AI DB quantities for every SKU.</p>
+        <p class="text-xs text-slate-500">Existing SKUs update live stock; any <strong>new SKU</strong> not in Oracle DB will be auto-created on approval.</p>
       </div>
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
         <h2 class="text-base font-bold mb-3">Extracted Data &amp; Live Stock Check</h2>
@@ -117,9 +155,12 @@
       </div>
     </section>
 
-    <!-- TAB: ASSOCIATE TRAIN TRACKER -->
+    <!-- TAB: TRACKER -->
     <section id="view-tracker" class="hidden space-y-4">
-      <h2 class="text-base font-bold">Live Request Status Tracker</h2>
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-bold">Live Request Status Tracker</h2>
+        <button type="button" onclick="refreshData()" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Refresh Live</button>
+      </div>
       <div id="tracker-list" class="space-y-4"></div>
     </section>
 
@@ -131,6 +172,46 @@
       </div>
       <div id="approvals-list" class="space-y-4"></div>
     </section>
+  </div>
+
+  <!-- CREATE / EDIT SKU MODAL -->
+  <div id="sku-modal" class="fixed inset-0 z-50 hidden bg-slate-900/40 flex items-center justify-center p-4">
+    <form id="sku-form" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-3">
+      <h3 id="sku-modal-title" class="text-lg font-bold">Create SKU</h3>
+      <input type="hidden" id="sku-mode" />
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">SKU Code</label>
+          <input id="f-sku" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50 uppercase" placeholder="SKU-1100" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+          <input id="f-cat" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" placeholder="Printer" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Product Name</label>
+        <input id="f-name" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" placeholder="Laser Printer Pro" />
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Qty</label>
+          <input id="f-qty" type="number" min="0" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" value="10" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Reorder</label>
+          <input id="f-reorder" type="number" min="0" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" value="10" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Price (₹)</label>
+          <input id="f-price" type="number" min="0" step="0.01" required class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" value="0" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeSkuModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Cancel</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Submit for Approval</button>
+      </div>
+    </form>
   </div>
 
   <script>
@@ -173,17 +254,14 @@
 
     function switchTab(id) {
       if (id === "approvals" && !isManager()) id = "tracker";
-
       ["hub", "inventory", "upload", "tracker", "approvals"].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle("hidden", t !== id);
       });
-
       document.querySelectorAll(".tab-btn").forEach(b => {
         const active = b.dataset.tab === id;
         const hideTab = b.id === "nav-approvals" && !isManager();
         b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
       });
-
       if (id === "hub") renderChart();
     }
 
@@ -195,6 +273,7 @@
         ]);
         inventory = invRes.items || [];
         requests = (reqRes.items || []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        renderKPIs();
         renderInventory();
         renderTracker();
         renderApprovals();
@@ -202,6 +281,29 @@
       } catch (err) {
         console.error("Refresh failed:", err);
       }
+    }
+
+    function renderKPIs() {
+      const totalUnits = inventory.reduce((sum, i) => sum + Number(i.qty || 0), 0);
+      const lowItems = inventory.filter(i => Number(i.qty || 0) < 10);
+      const zeroItems = inventory.filter(i => Number(i.qty || 0) === 0);
+
+      document.getElementById("kpi-skus").textContent = inventory.length;
+      document.getElementById("kpi-units").textContent = totalUnits;
+      document.getElementById("kpi-low").textContent = lowItems.length;
+      document.getElementById("kpi-zero").textContent = zeroItems.length;
+
+      const panel = document.getElementById("low-stock-panel");
+      panel.innerHTML = lowItems.length
+        ? lowItems.map(i => `
+            <div class="flex items-center justify-between p-2.5 rounded-xl border ${Number(i.qty) === 0 ? "bg-rose-50 border-rose-200" : "bg-amber-50 border-amber-200"}">
+              <div>
+                <span class="font-mono text-xs font-bold">${escapeHtml(i.sku)}</span>
+                <span class="ml-2 text-xs font-medium text-slate-800">${escapeHtml(i.name)}</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-xs font-bold ${Number(i.qty) === 0 ? "bg-rose-600 text-white" : "bg-amber-500 text-white"}">${i.qty} left</span>
+            </div>`).join("")
+        : `<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">All SKUs currently have 10 or more units in stock.</p>`;
     }
 
     function renderChart() {
@@ -213,7 +315,12 @@
         data: {
           labels: inventory.map(i => i.sku.replace("SKU-", "#")),
           datasets: [
-            { label: "Available", data: inventory.map(i => i.qty), backgroundColor: inventory.map(i => i.qty < i.reorder_level ? "#f43f5e" : "#10b981"), borderRadius: 6 },
+            {
+              label: "Available",
+              data: inventory.map(i => i.qty),
+              backgroundColor: inventory.map(i => Number(i.qty) === 0 ? "#e11d48" : Number(i.qty) < 10 ? "#f59e0b" : "#10b981"),
+              borderRadius: 6,
+            },
             { label: "Reorder", data: inventory.map(i => i.reorder_level), backgroundColor: "#cbd5e1", borderRadius: 6 },
           ],
         },
@@ -224,17 +331,67 @@
     function renderInventory() {
       document.getElementById("inv-tbody").innerHTML = inventory.map(i => `
         <tr class="hover:bg-slate-50">
-          <td class="px-4 py-3 font-mono text-xs font-bold">${i.sku}</td>
-          <td class="px-4 py-3 font-medium">${i.name}</td>
-          <td class="px-4 py-3 text-xs text-slate-500">${i.category || ""}</td>
-          <td class="px-4 py-3 text-right font-bold tabular-nums ${i.qty < i.reorder_level ? "text-rose-600" : ""}">${i.qty}</td>
+          <td class="px-4 py-3 font-mono text-xs font-bold">${escapeHtml(i.sku)}</td>
+          <td class="px-4 py-3 font-medium">${escapeHtml(i.name)}</td>
+          <td class="px-4 py-3 text-xs text-slate-500">${escapeHtml(i.category || "")}</td>
+          <td class="px-4 py-3 text-right font-bold tabular-nums ${Number(i.qty) === 0 ? "text-rose-600" : Number(i.qty) < 10 ? "text-amber-600" : ""}">${i.qty}</td>
           <td class="px-4 py-3 text-right tabular-nums text-slate-500">${i.reorder_level}</td>
           <td class="px-4 py-3 text-right tabular-nums">${fmtINR(i.unit_price)}</td>
           <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-            <button onclick="createStockReq('${i.sku}', '${i.name.replace(/'/g, "\\'")}', 15, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">+15 Restock</button>
-            <button onclick="createStockReq('${i.sku}', '${i.name.replace(/'/g, "\\'")}', -2, ${i.unit_price})" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">−2 Sale</button>
+            <button onclick="createStockReq('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}', 15, ${i.unit_price})" class="px-2 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">+15</button>
+            <button onclick="createStockReq('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}', -2, ${i.unit_price})" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">−2</button>
+            <button onclick="openSkuModal('UPDATE', '${escapeHtml(i.sku)}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100">Edit</button>
+            <button onclick="requestDeleteSku('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button>
           </td>
         </tr>`).join("");
+    }
+
+    function openSkuModal(mode, skuCode = "") {
+      document.getElementById("sku-mode").value = mode;
+      document.getElementById("sku-modal-title").textContent = mode === "CREATE" ? "Create New SKU" : `Edit ${skuCode}`;
+      const skuEl = document.getElementById("f-sku");
+      if (mode === "UPDATE") {
+        const item = inventory.find(x => x.sku === skuCode) || {};
+        skuEl.value = item.sku || skuCode;
+        skuEl.disabled = true;
+        document.getElementById("f-name").value = item.name || "";
+        document.getElementById("f-cat").value = item.category || "";
+        document.getElementById("f-qty").value = item.qty ?? 0;
+        document.getElementById("f-reorder").value = item.reorder_level ?? 10;
+        document.getElementById("f-price").value = item.unit_price ?? 0;
+      } else {
+        skuEl.value = "";
+        skuEl.disabled = false;
+        document.getElementById("f-name").value = "";
+        document.getElementById("f-cat").value = "";
+        document.getElementById("f-qty").value = 10;
+        document.getElementById("f-reorder").value = 10;
+        document.getElementById("f-price").value = 0;
+      }
+      document.getElementById("sku-modal").classList.remove("hidden");
+    }
+
+    function closeSkuModal() {
+      document.getElementById("sku-modal").classList.add("hidden");
+    }
+
+    async function requestDeleteSku(sku, name) {
+      if (!confirm(`Queue deletion of ${sku} (${name}) for Manager approval?`)) return;
+      const r = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestedBy: currentUser?.name || "Associate",
+          title: `Delete SKU ${sku} (${name})`,
+          actions: [{ type: "DELETE_SKU", sku }],
+          amount: 0,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+      toast(`Delete queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
+      await refreshData();
+      switchTab("tracker");
     }
 
     async function createStockReq(sku, name, delta, price) {
@@ -296,10 +453,7 @@
 
     function renderApprovals() {
       const box = document.getElementById("approvals-list");
-      if (!isManager()) {
-        box.innerHTML = "";
-        return;
-      }
+      if (!isManager()) { box.innerHTML = ""; return; }
       const pending = requests.filter(r => normStatus(r.status) === "PENDING");
       box.innerHTML = pending.length ? pending.map(r => `
         <div id="apr-card-${r.token}" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -309,21 +463,17 @@
             <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${escapeHtml(r.target_server)}</p>
           </div>
           <div class="flex gap-2 shrink-0">
-            <button onclick="decide('${r.token}','approve',this)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
-            <button onclick="decide('${r.token}','reject',this)" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
+            <button onclick="decide('${r.token}','approve')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
+            <button onclick="decide('${r.token}','reject')" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
           </div>
         </div>`).join("") : `<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-400">No pending approvals.</div>`;
     }
 
-    async function decide(token, action, btn) {
+    async function decide(token, action) {
       const card = document.getElementById(`apr-card-${token}`);
       if (card) card.querySelectorAll("button").forEach(b => (b.disabled = true));
-
       try {
-        const r = await fetch(`/api/approvals/${encodeURIComponent(token)}/${action}`, {
-          method: "POST",
-          cache: "no-store",
-        });
+        const r = await fetch(`/api/approvals/${encodeURIComponent(token)}/${action}`, { method: "POST", cache: "no-store" });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) {
           toast(data.message || data.error || "Update failed.", true);
@@ -331,8 +481,6 @@
           await refreshData();
           return;
         }
-
-        // Remove immediately from local queue, then sync live from Oracle DB
         requests = requests.filter(req => req.token !== token);
         renderApprovals();
         renderTracker();
@@ -358,11 +506,7 @@
         }),
       });
       const data = await r.json();
-      if (!r.ok) {
-        err.textContent = data.error;
-        err.classList.remove("hidden");
-        return;
-      }
+      if (!r.ok) { err.textContent = data.error; err.classList.remove("hidden"); return; }
       currentUser = data.user;
       document.getElementById("login-screen").classList.add("hidden");
       document.getElementById("app-shell").classList.remove("hidden");
@@ -383,6 +527,79 @@
 
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
 
+    document.getElementById("sku-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const mode = document.getElementById("sku-mode").value;
+      const sku = document.getElementById("f-sku").value.trim().toUpperCase();
+      const name = document.getElementById("f-name").value.trim();
+      const category = document.getElementById("f-cat").value.trim();
+      const qty = Number(document.getElementById("f-qty").value || 0);
+      const reorder_level = Number(document.getElementById("f-reorder").value || 10);
+      const unit_price = Number(document.getElementById("f-price").value || 0);
+
+      const action = mode === "CREATE"
+        ? { type: "CREATE_SKU", sku, name, category, qty, reorder_level, unit_price }
+        : { type: "UPDATE_SKU", sku, name, category, qty, reorder_level, unit_price };
+
+      const r = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestedBy: currentUser?.name || "Associate",
+          title: `${mode === "CREATE" ? "Create" : "Update"} SKU ${sku} (${name})`,
+          actions: [action],
+          amount: qty * unit_price,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+      closeSkuModal();
+      toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
+      await refreshData();
+      switchTab("tracker");
+    });
+
+    document.getElementById("excel-parse-btn").addEventListener("click", async () => {
+      const file = document.getElementById("excel-file").files?.[0];
+      if (!file) return toast("Choose an .xlsx or .csv file first.", true);
+      const box = document.getElementById("excel-preview");
+      box.classList.remove("hidden");
+      box.textContent = "Parsing Excel rows…";
+      const form = new FormData();
+      form.append("file", file);
+      const r = await fetch("/api/inventory/bulk-parse", { method: "POST", body: form });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) { box.textContent = "Error: " + (data.error || "Parse failed"); return; }
+
+      box.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-bold text-indigo-800">Ready: ${data.actions.length} CRUD row(s)</span>
+          <button id="submit-bulk-btn" class="px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Submit Bulk Request for Approval</button>
+        </div>
+        <div class="max-h-48 overflow-y-auto space-y-1 text-xs">
+          ${data.actions.map(a => `<div class="p-2 rounded-lg bg-slate-50 border border-slate-200 font-mono">${escapeHtml(a.type)} · ${escapeHtml(a.sku)} ${a.qty !== undefined ? `qty=${a.qty}` : ""} ${a.delta !== undefined ? `delta=${a.delta}` : ""} ${a.name ? `· ${escapeHtml(a.name)}` : ""}</div>`).join("")}
+        </div>`;
+
+      document.getElementById("submit-bulk-btn").addEventListener("click", async () => {
+        const res = await fetch("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestedBy: currentUser?.name || "Associate",
+            title: `Excel Bulk Upload (${data.actions.length} CRUD operations)`,
+            actions: data.actions,
+            amount: data.actions.reduce((s, a) => s + Number(a.qty || 0) * Number(a.unit_price || 0), 0),
+          }),
+        });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return toast("Error: " + (out.error || "Submit failed"), true);
+        box.classList.add("hidden");
+        toast(`Bulk upload queued (${data.actions.length} ops) & alerted!`);
+        await refreshData();
+        switchTab("tracker");
+      });
+    });
+
     document.getElementById("ask-form").addEventListener("submit", async e => {
       e.preventDefault();
       const q = document.getElementById("ask-input").value.trim() || "Give me today's store briefing.";
@@ -391,10 +608,14 @@
       const r = await fetch("/api/statement", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q }),
+        body: JSON.stringify({ question: q, requestedBy: currentUser?.name || "Store User" }),
       });
       const data = await r.json();
       box.innerHTML = formatStatement(data.statement || data.error);
+      if (data.queued) {
+        toast(`Action queued for approval!`);
+        await refreshData();
+      }
     });
 
     document.getElementById("parse-btn").addEventListener("click", async () => {
@@ -407,14 +628,13 @@
       const r = await fetch("/api/upload-invoice", { method: "POST", body: form });
       const ext = await r.json();
       if (!r.ok) { box.textContent = "Error: " + ext.error; return; }
-      window._lastExtracted = ext;
       box.innerHTML = `
         <div class="space-y-3 text-slate-800">
           <div class="flex justify-between font-bold"><span>${escapeHtml(ext.invoiceNo)} · ${escapeHtml(ext.vendor)}</span><span>${fmtINR(ext.total)}</span></div>
           ${(ext.items || []).map(it => `
-            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between text-xs">
-              <span><strong>${escapeHtml(it.sku)}</strong> (+${it.qtyDelta} units)</span>
-              <span class="font-bold text-emerald-700">${it.currentQty} → ${it.afterQty} units</span>
+            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs gap-2">
+              <span><strong>${escapeHtml(it.sku)}</strong> ${it.name ? `· ${escapeHtml(it.name)}` : ""} (+${it.qtyDelta} units) ${it.exists === false ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">NEW SKU</span>` : ""}</span>
+              <span class="font-bold text-emerald-700 shrink-0">${it.currentQty} → ${it.afterQty}</span>
             </div>`).join("")}
           <button id="submit-inv-btn" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Submit Invoice for Approval</button>
         </div>`;
@@ -425,7 +645,7 @@
           body: JSON.stringify({
             requestedBy: currentUser?.name || "Associate",
             title: `Post Invoice ${ext.invoiceNo} (${ext.vendor})`,
-            changes: (ext.items || []).map(i => ({ sku: i.sku, delta: i.qtyDelta })),
+            changes: (ext.items || []).map(i => ({ sku: i.sku, delta: i.qtyDelta, name: i.name, category: i.category, unitCost: i.unitCost, exists: i.exists })),
             amount: ext.total || 0,
             invoice: ext,
           }),

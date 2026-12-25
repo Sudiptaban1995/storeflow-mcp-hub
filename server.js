@@ -2,31 +2,77 @@ import express from "express";
 import multer from "multer";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import path from "path";
-import { fileURLToPath } from "url";
+import * as XLSX from "xlsx";
 import "dotenv/config";
 import { ordsRequest } from "./db.js";
 import { callMcpTool, generateStatement, extractInvoiceFromFile } from "./orchestrator.js";
 import { sendApprovalAlerts } from "./notify.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname, "public")));
-
-app.get("/health", (_req, res) => {
-  res.json({ ok: true });
-});
+app.use(express.static("public"));
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 
-// Simple role login (demo accounts work immediately even before seeding sf_users)
 const DEMO_USERS = [
   { id: 1, email: "manager@store.com", password: "manager123", name: "Sudipta (Manager)", role: "manager" },
   { id: 2, email: "associate@store.com", password: "associate123", name: "Store Associate", role: "associate" },
 ];
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function summarizeActions(actions = [], changes = []) {
+  const lines = [];
+  for (const a of actions) {
+    if (a.type === "CREATE_SKU") lines.push(`CREATE ${a.sku}: ${a.name || a.category || "New Item"} (qty ${a.qty ?? 0}, ₹${a.unit_price ?? 0})`);
+    else if (a.type === "UPDATE_SKU") lines.push(`UPDATE ${a.sku}: ${a.name || ""} qty=${a.qty ?? "-"} price=₹${a.unit_price ?? "-"}`);
+    else if (a.type === "DELETE_SKU") lines.push(`DELETE ${a.sku}`);
+    else if (a.type === "DELTA_STOCK") lines.push(`STOCK ${a.sku}: ${Number(a.delta) > 0 ? "+" : ""}${a.delta} units`);
+  }
+  if (!lines.length && changes.length) {
+    for (const c of changes) {
+      lines.push(`${c.sku}: ${Number(c.delta) > 0 ? "+" : ""}${c.delta} units${c.exists === false ? " (NEW SKU)" : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+async function queueApprovalRequest({ requestedBy, title, actions = [], changes = [], amount = 0, invoice = null }) {
+  const token = `tok_${crypto.randomBytes(6).toString("hex")}`;
+  const payload = { actions, changes, invoice };
+  const targetServer = invoice ? "mcp/invoices.js + mcp/inventory.js" : "mcp/inventory.js";
+  const targetTool = actions.length ? "bulk_crud" : invoice ? "post_invoice_and_stock" : "apply_stock_delta";
+
+  const created = await callMcpTool("mcp/approvals.js", "create_approval", {
+    token,
+    requested_by: requestedBy || "Store User",
+    title,
+    target_server: targetServer,
+    target_tool: targetTool,
+    payload_json: JSON.stringify(payload),
+    amount: Number(amount || 0),
+  });
+
+  const summary = summarizeActions(actions, changes) || title;
+  const notifyResults = await sendApprovalAlerts({
+    id: created?.id ? `APR-${created.id}` : token,
+    token,
+    title,
+    summary,
+    amount: Number(amount || 0),
+  });
+
+  return { created, token, notifyResults, summary };
+}
 
 app.post("/api/login", (req, res) => {
   const { email, password } = req.body ?? {};
@@ -36,11 +82,27 @@ app.post("/api/login", (req, res) => {
   res.json({ token, user: { id: user.id, name: user.name, role: user.role } });
 });
 
-// Unified AI Statement across all 3 MCP servers
+// Task-specific AI Agent: answers queries directly OR queues CRUD actions for approval
 app.post("/api/statement", async (req, res) => {
   try {
-    const data = await generateStatement(req.body?.question);
-    res.json(data);
+    const { question, requestedBy = "Store User" } = req.body ?? {};
+    const plan = await generateStatement(question);
+
+    if (plan.mode === "ACTION" && plan.actions.length > 0) {
+      const queued = await queueApprovalRequest({
+        requestedBy,
+        title: plan.title || question,
+        actions: plan.actions,
+        amount: plan.amount || 0,
+      });
+      return res.json({
+        ...plan,
+        queued,
+        statement: `${plan.statement}\n\nQueued for Manager Approval as **APR-${queued.created?.id ?? queued.token}** (Email: ${queued.notifyResults.email}, Slack: ${queued.notifyResults.slack}).`,
+      });
+    }
+
+    res.json(plan);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message });
@@ -52,6 +114,71 @@ app.get("/api/inventory", async (_req, res) => {
   try {
     const items = await callMcpTool("mcp/inventory.js", "get_stock_levels");
     res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Download Excel (.xlsx) Template for Mass CRUD Upload
+app.get("/api/inventory/template", (_req, res) => {
+  const rows = [
+    { action: "CREATE", sku: "SKU-1100", name: "Laser Printer Pro", category: "Printer", qty: 10, reorder_level: 5, unit_price: 12999 },
+    { action: "UPDATE", sku: "SKU-101", name: "Bluetooth Earbuds Pro", category: "Audio", qty: 25, reorder_level: 15, unit_price: 1499 },
+    { action: "DELTA", sku: "SKU-102", name: "", category: "", qty: 10, reorder_level: "", unit_price: "" },
+    { action: "DELETE", sku: "SKU-999", name: "", category: "", qty: "", reorder_level: "", unit_price: "" },
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, "InventoryCRUD");
+  const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  res.setHeader("Content-Disposition", 'attachment; filename="storeflow_inventory_template.xlsx"');
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.send(buf);
+});
+
+// Parse uploaded Excel (.xlsx / .csv) into validated CRUD actions for preview
+app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "No Excel/CSV file uploaded" });
+    const wb = XLSX.read(req.file.buffer, { type: "buffer" });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+
+    const actions = [];
+    for (const r of rawRows) {
+      const op = String(r.action || r.ACTION || "").trim().toUpperCase();
+      const sku = String(r.sku || r.SKU || "").trim().toUpperCase();
+      if (!sku || !op) continue;
+
+      if (op === "CREATE") {
+        actions.push({
+          type: "CREATE_SKU",
+          sku,
+          name: String(r.name || r.NAME || `${r.category || "Item"} (${sku})`).trim(),
+          category: String(r.category || r.CATEGORY || "General").trim(),
+          qty: Number(r.qty ?? r.QTY ?? 0) || 0,
+          reorder_level: Number(r.reorder_level ?? r.REORDER_LEVEL ?? 10) || 10,
+          unit_price: Number(r.unit_price ?? r.UNIT_PRICE ?? 0) || 0,
+        });
+      } else if (op === "UPDATE") {
+        const obj = { type: "UPDATE_SKU", sku };
+        if (r.name !== "") obj.name = String(r.name).trim();
+        if (r.category !== "") obj.category = String(r.category).trim();
+        if (r.qty !== "") obj.qty = Number(r.qty);
+        if (r.reorder_level !== "") obj.reorder_level = Number(r.reorder_level);
+        if (r.unit_price !== "") obj.unit_price = Number(r.unit_price);
+        actions.push(obj);
+      } else if (op === "DELTA") {
+        actions.push({ type: "DELTA_STOCK", sku, delta: Number(r.qty ?? r.delta ?? 0) });
+      } else if (op === "DELETE") {
+        actions.push({ type: "DELETE_SKU", sku });
+      }
+    }
+
+    if (!actions.length) {
+      return res.status(400).json({ error: "No valid rows found. Use action: CREATE, UPDATE, DELTA, or DELETE with a sku column." });
+    }
+    res.json({ actions });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -79,64 +206,68 @@ app.post("/api/upload-invoice", upload.single("invoice"), async (req, res) => {
   }
 });
 
-// Submit Create/Update Request -> Queue Approval + Fire Email/Slack/WhatsApp Alerts
+// Submit Request (stock delta, invoice, manual CRUD, or Excel bulk) -> Queue Approval + Alerts
 app.post("/api/requests", async (req, res) => {
   try {
-    const { requestedBy = "Store Associate", title, changes = [], amount = 0, invoice = null } = req.body ?? {};
-    const token = `tok_${crypto.randomBytes(6).toString("hex")}`;
-    const payload = { changes, invoice };
-
-    const created = await callMcpTool("mcp/approvals.js", "create_approval", {
-      token,
-      requested_by: requestedBy,
-      title,
-      target_server: invoice ? "mcp/invoices.js + mcp/inventory.js" : "mcp/inventory.js",
-      target_tool: invoice ? "post_invoice_and_stock" : "apply_stock_delta",
-      payload_json: JSON.stringify(payload),
-      amount: Number(amount || 0),
-    });
-
-    const summaryLines = changes.map((c) => `${c.sku}: ${c.delta > 0 ? "+" : ""}${c.delta} units`).join("\n");
-    const notifyResults = await sendApprovalAlerts({
-      id: created?.id ? `APR-${created.id}` : token,
-      token,
-      title,
-      summary: summaryLines || title,
-      amount: Number(amount || 0),
-    });
-
-    res.json({ created, token, notifyResults });
+    const { requestedBy = "Store Associate", title, actions = [], changes = [], amount = 0, invoice = null } = req.body ?? {};
+    const queued = await queueApprovalRequest({ requestedBy, title, actions, changes, amount, invoice });
+    res.json(queued);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// Helper to escape HTML in confirmation page
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-// Helper to approve/reject from UI or confirmation page (POST only)
+// Execute Approved Request against Oracle AI DB
 async function handleDecision(token, decision) {
   const list = await ordsRequest("/sf_approval_requests/?limit=1000");
   const row = (list.items ?? []).find((r) => r.token === token);
   if (!row) return { status: 404, message: "Approval request not found." };
-  if (row.status !== "PENDING") return { status: 400, message: `Already marked ${row.status}.` };
+  if (String(row.status || "").toUpperCase() !== "PENDING") {
+    return { status: 400, message: `Already marked ${row.status}.` };
+  }
 
   if (decision === "APPROVED") {
     const payload = JSON.parse(row.payload_json || "{}");
+
+    // 1. Structured CRUD actions (from Command Hub AI, manual Inventory buttons, or Excel bulk)
+    for (const act of payload.actions ?? []) {
+      if (act.type === "CREATE_SKU") {
+        await callMcpTool("mcp/inventory.js", "create_sku", {
+          sku: act.sku,
+          name: act.name,
+          category: act.category,
+          qty: Number(act.qty ?? 0),
+          reorder_level: Number(act.reorder_level ?? 10),
+          unit_price: Number(act.unit_price ?? 0),
+        });
+      } else if (act.type === "UPDATE_SKU") {
+        await callMcpTool("mcp/inventory.js", "update_sku", act);
+      } else if (act.type === "DELETE_SKU") {
+        await callMcpTool("mcp/inventory.js", "delete_sku", { sku: act.sku });
+      } else if (act.type === "DELTA_STOCK") {
+        await callMcpTool("mcp/inventory.js", "apply_stock_delta", {
+          sku: act.sku,
+          delta: Number(act.delta ?? 0),
+          name: act.name,
+          category: act.category,
+          unit_price: act.unit_price !== undefined ? Number(act.unit_price) : undefined,
+        });
+      }
+    }
+
+    // 2. Stock changes from invoices / quick buttons (auto-creates missing SKUs)
     for (const ch of payload.changes ?? []) {
       await callMcpTool("mcp/inventory.js", "apply_stock_delta", {
         sku: ch.sku,
         delta: Number(ch.delta),
+        name: ch.name,
+        category: ch.category,
+        unit_price: ch.unitCost !== undefined ? Number(ch.unitCost) : undefined,
       });
     }
+
+    // 3. Invoice header row (non-fatal if duplicate invoiceNo)
     if (payload.invoice?.invoiceNo) {
       await callMcpTool("mcp/invoices.js", "post_invoice", {
         invoice_no: payload.invoice.invoiceNo,
@@ -167,21 +298,23 @@ async function handleDecision(token, decision) {
   return { status: 200, message: `Request APR-${row.id} ${decision}. Oracle AI DB updated.` };
 }
 
-// Safe confirmation page for Email / Slack / WhatsApp links (prevents bot auto-reject on GET)
+// Safe confirmation page for Email / Slack / WhatsApp links
 app.get("/review/:token", async (req, res) => {
   try {
     const token = req.params.token;
-    const list = await ordsRequest("/sf_approval_requests/");
+    const list = await ordsRequest("/sf_approval_requests/?limit=1000");
     const row = (list.items ?? []).find((r) => r.token === token);
     if (!row) {
       return res.status(404).send(`<h2>StoreFlow AI</h2><p>Approval request not found.</p><a href="/">Back to Dashboard</a>`);
     }
 
     const payload = JSON.parse(row.payload_json || "{}");
-    const changesHtml = (payload.changes ?? [])
-      .map((c) => `<li><strong>${escapeHtml(c.sku)}</strong>: ${c.delta > 0 ? "+" : ""}${escapeHtml(c.delta)} units</li>`)
+    const details = summarizeActions(payload.actions, payload.changes)
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => `<li>${escapeHtml(line)}</li>`)
       .join("");
-    const isPending = row.status === "PENDING";
+    const isPending = String(row.status || "").toUpperCase() === "PENDING";
     const safeToken = escapeHtml(token);
 
     res.send(`<!DOCTYPE html>
@@ -192,11 +325,11 @@ app.get("/review/:token", async (req, res) => {
   <title>StoreFlow AI — Review APR-${escapeHtml(row.id)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; max-width: 440px; width: 100%; box-shadow: 0 6px 24px rgba(15,23,42,.08); }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; max-width: 460px; width: 100%; box-shadow: 0 6px 24px rgba(15,23,42,.08); }
     .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: ${isPending ? "#fef3c7" : "#e2e8f0"}; color: ${isPending ? "#92400e" : "#334155"}; }
     h2 { margin: 12px 0 6px; color: #0f172a; font-size: 20px; }
     p { color: #475569; font-size: 14px; margin: 4px 0; }
-    ul { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px 12px 30px; margin: 16px 0; font-size: 14px; color: #0f172a; }
+    ul { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px 12px 30px; margin: 16px 0; font-size: 13px; color: #0f172a; }
     .row { display: flex; gap: 12px; margin-top: 20px; }
     button { flex: 1; border: 0; border-radius: 10px; padding: 12px 16px; font-size: 15px; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -212,7 +345,7 @@ app.get("/review/:token", async (req, res) => {
     <h2>${escapeHtml(row.title)}</h2>
     <p>Requested by: <strong>${escapeHtml(row.requested_by)}</strong></p>
     <p>Total Value: <strong>₹${Number(row.amount || 0).toLocaleString("en-IN")}</strong></p>
-    ${changesHtml ? `<ul>${changesHtml}</ul>` : ""}
+    ${details ? `<ul>${details}</ul>` : ""}
     ${isPending ? `
       <div class="row">
         <button class="approve" onclick="decide('approve')">Approve</button>
@@ -246,7 +379,6 @@ app.get("/review/:token", async (req, res) => {
   }
 });
 
-// Redirect GET approve/reject links safely to confirmation page so bots cannot trigger them
 for (const action of ["approve", "reject"]) {
   const decision = action === "approve" ? "APPROVED" : "REJECTED";
   app.get(`/api/approvals/:token/${action}`, (req, res) => {
@@ -257,6 +389,7 @@ for (const action of ["approve", "reject"]) {
       const out = await handleDecision(req.params.token, decision);
       res.status(out.status).json(out);
     } catch (err) {
+      console.error(err);
       res.status(500).json({ error: err.message });
     }
   });

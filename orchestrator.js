@@ -42,24 +42,62 @@ export async function generateStatement(
   const sources = { inventory, invoices, approvals };
 
   const prompt = `
-You are an executive store operations assistant. Combine live data from 3 MCP servers
-backed by Oracle Autonomous AI DB into ONE crisp statement answering: "${question}".
+You are StoreFlow AI, a task-specific store operations assistant backed by Oracle Autonomous AI DB.
+Currency is ALWAYS Indian Rupees (₹), NEVER dollars ($).
 
-Structure:
-1. Snapshot (total SKUs/units, low-stock SKUs, overdue invoices, pending approvals)
-2. Top 2 Urgent Actions Today (mention exact SKU codes & quantities)
-3. One-line Health Verdict
+User message: "${question}"
 
-Live MCP Data:
+Decide if the user is asking for:
+- "QUERY": asking a question, count, filter, summary, or briefing (read-only). Answer ONLY what the user asked—do NOT force a generic executive summary unless they asked for a briefing/summary.
+- "ACTION": asking to CREATE a new SKU, UPDATE a SKU, INCREASE/DECREASE stock, or DELETE a SKU.
+
+Return STRICT JSON with this exact shape:
+{
+  "mode": "QUERY" | "ACTION",
+  "title": "Short title for approval request (only if mode=ACTION)",
+  "statement": "Concise direct answer (for QUERY) or summary of what will be queued for approval (for ACTION)",
+  "amount": 0,
+  "actions": [
+    {
+      "type": "CREATE_SKU" | "UPDATE_SKU" | "DELTA_STOCK" | "DELETE_SKU",
+      "sku": "SKU-1100",
+      "name": "optional product name",
+      "category": "optional category",
+      "qty": 10,
+      "delta": 10,
+      "reorder_level": 10,
+      "unit_price": 0
+    }
+  ]
+}
+
+Rules for ACTION:
+- Always uppercase sku.
+- For creating a new SKU use "CREATE_SKU" with qty, category, name (infer a clean name if omitted), reorder_level (default 10), unit_price (default 0).
+- For adding/removing stock on an existing SKU use "DELTA_STOCK" with signed "delta" (positive to add, negative to deduct).
+- For editing name/category/price/reorder/exact qty use "UPDATE_SKU".
+- For deleting a SKU use "DELETE_SKU".
+- If mode is "QUERY", return "actions": [].
+
+Live Oracle MCP Data:
 ${JSON.stringify(sources, null, 2)}
 `;
 
   const response = await ai.models.generateContent({
     model: "gemini-3.5-flash-lite",
     contents: prompt,
+    config: { responseMimeType: "application/json" },
   });
 
-  return { statement: response.text, sources };
+  const plan = JSON.parse(response.text);
+  return {
+    mode: plan.mode || "QUERY",
+    title: plan.title || question,
+    statement: plan.statement || "",
+    amount: Number(plan.amount || 0),
+    actions: Array.isArray(plan.actions) ? plan.actions : [],
+    sources,
+  };
 }
 
 export async function extractInvoiceFromFile(buffer, mimeType) {
@@ -73,10 +111,16 @@ Extract vendor invoice or receipt details as strict JSON with this exact shape:
   "gst": 0,
   "total": 0,
   "items": [
-    { "sku": "SKU-101", "qtyDelta": 10, "unitCost": 980 }
+    {
+      "sku": "SKU-101",
+      "name": "Item description",
+      "category": "Category",
+      "qtyDelta": 10,
+      "unitCost": 980
+    }
   ]
 }
-Match SKU codes to SKU-101..SKU-107 whenever possible. Return JSON only.
+Keep the exact SKU code printed on the invoice (even if it is a new SKU not in existing inventory). Return JSON only.
 `;
 
   const response = await ai.models.generateContent({
@@ -90,18 +134,24 @@ Match SKU codes to SKU-101..SKU-107 whenever possible. Return JSON only.
 
   const parsed = JSON.parse(response.text);
 
-  // Enrich each line item with live Oracle AI DB stock quantity
+  // Enrich each line item with live Oracle AI DB stock quantity (detect new SKUs too)
   const enrichedItems = [];
   for (const item of parsed.items ?? []) {
+    const skuCode = String(item.sku || "").trim().toUpperCase();
     let currentQty = 0;
+    let exists = false;
     try {
-      const inv = await callMcpTool("mcp/inventory.js", "check_sku_qty", { sku: item.sku });
-      currentQty = Number(inv?.qty ?? 0);
+      const inv = await callMcpTool("mcp/inventory.js", "check_sku_qty", { sku: skuCode });
+      exists = Boolean(inv?.found);
+      currentQty = exists ? Number(inv?.qty ?? 0) : 0;
     } catch {
+      exists = false;
       currentQty = 0;
     }
     enrichedItems.push({
       ...item,
+      sku: skuCode,
+      exists,
       currentQty,
       afterQty: currentQty + Number(item.qtyDelta ?? 0),
     });
