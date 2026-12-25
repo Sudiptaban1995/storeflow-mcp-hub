@@ -68,7 +68,7 @@
           <h1 class="text-xl sm:text-2xl font-bold">StoreFlow AI — Oracle MCP Hub</h1>
           <span id="role-pill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
         </div>
-        <p class="text-xs text-slate-500 mt-0.5">Live Oracle AI DB (OAuth 2.0) &middot; Auto-syncs every 8s</p>
+        <p class="text-xs text-slate-500 mt-0.5">Live Oracle AI DB (OAuth 2.0) &middot; Auto-syncs every 30s</p>
       </div>
 
       <div class="flex items-center flex-wrap gap-2">
@@ -86,16 +86,16 @@
           <button id="nav-approvals" data-tab="approvals"
             class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Approvals
             (<span id="pending-count">0</span>)</button>
+          <button id="nav-users" data-tab="users"
+            class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Users</button>
         </nav>
         <button id="logout-btn"
-          class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">Switch
-          User</button>
+          class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">Logout</button>
       </div>
     </header>
 
     <!-- TAB: COMMAND HUB -->
     <section id="view-hub" class="space-y-5">
-      <!-- KPI Strip -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
           <div class="text-xs font-semibold text-slate-500">Total SKUs</div>
@@ -118,7 +118,7 @@
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
         <form id="ask-form" class="flex flex-col sm:flex-row gap-2.5">
           <input id="ask-input" type="text"
-            placeholder="Ask a question OR command (e.g. 'How many SKUs have <10 stock?' or 'Create SKU-1100 printer qty 10')"
+            placeholder="Ask a question OR command (e.g. 'How many SKUs have <10 stock?' or 'Create SKU-1100, Laser Printer, category Printer, qty 10, reorder 5, price 12999')"
             class="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
           <button id="ask-btn" type="submit"
             class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 shrink-0">Run
@@ -228,6 +228,41 @@
       </div>
       <div id="approvals-list" class="space-y-4"></div>
     </section>
+
+    <!-- TAB: MANAGER USERS -->
+    <section id="view-users" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h2 class="text-base font-bold mb-3">Create User (Oracle sf_users)</h2>
+        <form id="create-user-form" class="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+          <input id="u-name" required placeholder="Full name"
+            class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" />
+          <input id="u-email" type="email" required placeholder="email@store.com"
+            class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" />
+          <input id="u-pass" type="password" required placeholder="Password"
+            class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50" />
+          <select id="u-role" class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50">
+            <option value="associate">Associate</option>
+            <option value="manager">Manager</option>
+          </select>
+          <button type="submit"
+            class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">+ Create
+            User</button>
+        </form>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+            <tr>
+              <th class="px-4 py-3">Name</th>
+              <th class="px-4 py-3">Email</th>
+              <th class="px-4 py-3">Role</th>
+              <th class="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="users-tbody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 
   <!-- CREATE / EDIT SKU MODAL -->
@@ -317,17 +352,26 @@
       document.getElementById("login-pass").value = pass;
     }
 
+    function enterApp(user) {
+      currentUser = user;
+      document.getElementById("login-screen").classList.add("hidden");
+      document.getElementById("app-shell").classList.remove("hidden");
+      document.getElementById("role-pill").textContent = `${currentUser.name} (${currentUser.role})`;
+      document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
+    }
+
     function switchTab(id) {
-      if (id === "approvals" && !isManager()) id = "tracker";
-      ["hub", "inventory", "upload", "tracker", "approvals"].forEach(t => {
+      if ((id === "approvals" || id === "users") && !isManager()) id = "tracker";
+      ["hub", "inventory", "upload", "tracker", "approvals", "users"].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle("hidden", t !== id);
       });
       document.querySelectorAll(".tab-btn").forEach(b => {
         const active = b.dataset.tab === id;
-        const hideTab = b.id === "nav-approvals" && !isManager();
+        const hideTab = (b.id === "nav-approvals" || b.id === "nav-users") && !isManager();
         b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
       });
       if (id === "hub") renderChart();
+      if (id === "users") loadUsers();
     }
 
     async function refreshData() {
@@ -557,6 +601,32 @@
       }
     }
 
+    async function loadUsers() {
+      const token = localStorage.getItem("sf_token");
+      if (!token || !isManager()) return;
+      const r = await fetch("/api/users", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const data = await r.json().catch(() => ({}));
+      const rows = data.items || [];
+      document.getElementById("users-tbody").innerHTML = rows.length
+        ? rows.map(u => `
+            <tr class="hover:bg-slate-50">
+              <td class="px-4 py-3 font-medium">${escapeHtml(u.name)}</td>
+              <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(u.email)}</td>
+              <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${u.role === "manager" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}">${escapeHtml(u.role)}</span></td>
+              <td class="px-4 py-3 text-right"><button onclick="removeUser(${u.id}, '${escapeHtml(u.email)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button></td>
+            </tr>`).join("")
+        : `<tr><td colspan="4" class="px-4 py-6 text-center text-xs text-slate-400">No Oracle sf_users yet—create one above (demo logins remain active).</td></tr>`;
+    }
+
+    async function removeUser(id, email) {
+      if (!confirm(`Delete user ${email}?`)) return;
+      const token = localStorage.getItem("sf_token");
+      const r = await fetch(`/api/users/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast("Failed to delete user.", true);
+      toast(`Deleted ${email}`);
+      loadUsers();
+    }
+
     // Bindings
     document.getElementById("login-form").addEventListener("submit", async e => {
       e.preventDefault();
@@ -572,25 +642,44 @@
       });
       const data = await r.json();
       if (!r.ok) { err.textContent = data.error; err.classList.remove("hidden"); return; }
-      currentUser = data.user;
-      document.getElementById("login-screen").classList.add("hidden");
-      document.getElementById("app-shell").classList.remove("hidden");
-      document.getElementById("role-pill").textContent = `${currentUser.name} (${currentUser.role})`;
-      document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
+      localStorage.setItem("sf_token", data.token);
+      enterApp(data.user);
       await refreshData();
       switchTab(isManager() ? "hub" : "tracker");
       clearInterval(pollTimer);
-      pollTimer = setInterval(refreshData, 8000);
+      pollTimer = setInterval(refreshData, 30000);
     });
 
     document.getElementById("logout-btn").addEventListener("click", () => {
       clearInterval(pollTimer);
       currentUser = null;
+      localStorage.removeItem("sf_token");
       document.getElementById("app-shell").classList.add("hidden");
       document.getElementById("login-screen").classList.remove("hidden");
     });
 
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+    document.getElementById("create-user-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const token = localStorage.getItem("sf_token");
+      const payload = {
+        name: document.getElementById("u-name").value.trim(),
+        email: document.getElementById("u-email").value.trim(),
+        password: document.getElementById("u-pass").value,
+        role: document.getElementById("u-role").value,
+      };
+      const r = await fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return toast(data.error || "Could not create user.", true);
+      e.target.reset();
+      toast(`Created ${payload.role} user: ${payload.email}`);
+      loadUsers();
+    });
 
     document.getElementById("sku-form").addEventListener("submit", async e => {
       e.preventDefault();
@@ -606,7 +695,6 @@
         ? { type: "CREATE_SKU", sku, name, category, qty, reorder_level, unit_price }
         : { type: "UPDATE_SKU", sku, name, category, qty, reorder_level, unit_price };
 
-      // Close popup right away so user isn't stuck waiting on alerts
       closeSkuModal();
       toast(`Submitting ${mode === "CREATE" ? "create" : "update"} request for ${sku}...`);
 
@@ -676,7 +764,9 @@
 
     document.getElementById("ask-form").addEventListener("submit", async e => {
       e.preventDefault();
+      // const q = document.getElementById("ask-input").value.trim() || "Give me today's store briefing.";
       const q = document.getElementById("ask-input").value.trim() || "Give me today's store briefing.";
+      document.getElementById("ask-input").value = "";
       const box = document.getElementById("statement-body");
       box.textContent = "Calling Inventory, Invoices & Approvals MCP servers…";
       const r = await fetch("/api/statement", {
@@ -687,7 +777,7 @@
       const data = await r.json();
       box.innerHTML = formatStatement(data.statement || data.error);
       if (data.queued) {
-        toast(`Action queued for approval!`);
+        toast("Action queued for approval!");
         await refreshData();
       }
     });
@@ -733,6 +823,24 @@
         switchTab("tracker");
       });
     });
+
+    // Restore logged-in session across page refresh
+    (async function restoreSession() {
+      const saved = localStorage.getItem("sf_token");
+      if (!saved) return;
+      try {
+        const r = await fetch("/api/me", { headers: { Authorization: `Bearer ${saved}` } });
+        if (!r.ok) { localStorage.removeItem("sf_token"); return; }
+        const data = await r.json();
+        enterApp(data.user);
+        await refreshData();
+        switchTab(isManager() ? "hub" : "tracker");
+        clearInterval(pollTimer);
+        pollTimer = setInterval(refreshData, 30000);
+      } catch {
+        localStorage.removeItem("sf_token");
+      }
+    })();
   </script>
 </body>
 
