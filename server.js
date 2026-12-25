@@ -2,16 +2,23 @@ import express from "express";
 import multer from "multer";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import path from "path";
+import { fileURLToPath } from "url";
 import "dotenv/config";
 import { ordsRequest } from "./db.js";
 import { callMcpTool, generateStatement, extractInvoiceFromFile } from "./orchestrator.js";
 import { sendApprovalAlerts } from "./notify.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 app.use(express.json());
-app.use(express.static("public"));
+app.use(express.static(path.join(__dirname, "public")));
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true });
+});
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 

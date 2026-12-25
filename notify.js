@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import "dotenv/config";
 
 export async function sendApprovalAlerts({ id, token, title, summary, amount }) {
-  const base = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
   const reviewUrl = `${base}/review/${encodeURIComponent(token)}`;
   const formattedAmount = Number(amount).toLocaleString("en-IN");
   const textMsg =

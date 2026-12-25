@@ -1,14 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { GoogleGenAI } from "@google/genai";
+import path from "path";
+import { fileURLToPath } from "url";
 import "dotenv/config";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 export async function callMcpTool(script, toolName, args = {}) {
+  const scriptPath = path.isAbsolute(script) ? script : path.resolve(__dirname, script);
   const transport = new StdioClientTransport({
     command: "node",
-    args: [script],
+    args: [scriptPath],
     env: process.env,
   });
   const client = new Client({ name: "storeflow-hub", version: "1.0.0" });

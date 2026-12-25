@@ -92,10 +92,14 @@ MANAGER_EMAIL=<manager-email@example.com>
 SLACK_WEBHOOK_URL=https://hooks.slack.com/services/...
 
 # WhatsApp (Twilio Sandbox - optional)
-TWILIO_ACCOUNT_SID=<your-twilio-sid>
-TWILIO_AUTH_TOKEN=<your-twilio-token>
+TWILIO_SID=<your-twilio-sid>
+TWILIO_TOKEN=<your-twilio-token>
 TWILIO_WHATSAPP_FROM=whatsapp:+14155238886
-MANAGER_WHATSAPP=whatsapp:+91<number>
+MANAGER_WHATSAPP_TO=whatsapp:+91<number>
+
+# App Security & Public URL (for approval links in Email/Slack/WhatsApp)
+JWT_SECRET=<random-long-secret>
+APP_BASE_URL=https://<your-service>.onrender.com
 ```
 
 ### 4. Set up Oracle tables & sample data
@@ -113,6 +117,21 @@ node server.js
 ```
 
 Open `http://localhost:3000` in your browser (or check live DB connectivity at `http://localhost:3000/api/inventory`).
+
+---
+
+## Deploy to Render (Run 24/7 from Mobile)
+
+1. Push your latest commits (including `render.yaml` and `"start": "node server.js"` in `package.json`) to GitHub.
+2. On [Render](https://render.com), click **New +** -> **Blueprint** (or **Web Service**), connect `Sudiptaban1995/storeflow-mcp-hub`, and select branch `main`.
+   - Build Command: `npm install`
+   - Start Command: `npm start`
+   - Health Check Path: `/health`
+3. Add your environment variables in Render (**Environment** tab):
+   - Required: `ORDS_BASE_URL`, `ORDS_CLIENT_ID`, `ORDS_CLIENT_SECRET`, `GEMINI_API_KEY`, `JWT_SECRET`
+   - Optional alerts: `SMTP_USER`, `SMTP_PASS`, `MANAGER_EMAIL`, `SLACK_WEBHOOK_URL`, `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_WHATSAPP_FROM`, `MANAGER_WHATSAPP_TO`
+   - Optional: `APP_BASE_URL` (Render's `RENDER_EXTERNAL_URL` is used automatically if `APP_BASE_URL` is omitted)
+4. Once live, open `https://<your-service>.onrender.com` on your mobile browser (you can also tap **Add to Home Screen** on iOS/Android for an app-like experience).
 
 ---
 

@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: storeflow-mcp-hub
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ORDS_BASE_URL
+        sync: false
+      - key: ORDS_CLIENT_ID
+        sync: false
+      - key: ORDS_CLIENT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MANAGER_EMAIL
+        sync: false
+      - key: SLACK_WEBHOOK_URL
+        sync: false
+      - key: TWILIO_SID
+        sync: false
+      - key: TWILIO_TOKEN
+        sync: false
+      - key: TWILIO_WHATSAPP_FROM
+        sync: false
+      - key: MANAGER_WHATSAPP_TO
+        sync: false
