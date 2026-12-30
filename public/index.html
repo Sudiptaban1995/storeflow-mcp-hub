@@ -4,20 +4,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4f46e5" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <title>StoreFlow AI — Oracle MCP Hub</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <link rel="stylesheet" href="/css/app.css" />
   <script src="/js/productArt.js"></script>
   <script src="/js/pos.js"></script>
   <script src="/js/ops.js"></script>
   <style>
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
     }
 
     .tabular-nums {
@@ -114,60 +116,78 @@
     </div>
   </div>
 
-  <!-- MAIN APP -->
-  <div id="app-shell" class="hidden max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+  <!-- MAIN APP (UI #1: Sidebar + Glassy Top Bar + Mobile Bottom Nav) -->
+  <div id="app-shell" class="hidden min-h-screen flex">
     <div id="toast"
-      class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-medium max-w-sm">
+      class="fixed bottom-20 lg:bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-medium max-w-sm">
     </div>
 
-    <!-- Header -->
-    <header class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-5">
-      <div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <h1 class="text-xl sm:text-2xl font-bold">StoreFlow AI — Oracle MCP Hub</h1>
-          <span id="role-pill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
+    <!-- Desktop Sidebar -->
+    <aside id="sf-sidebar" class="sf-sidebar hidden lg:flex flex-col w-60 shrink-0 sticky top-0 h-screen p-3 gap-3 transition-all duration-200 z-30">
+      <div class="flex items-center justify-between gap-2 px-2 py-1.5">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="/icons/icon.svg" alt="StoreFlow AI" class="w-8 h-8 rounded-xl shrink-0 shadow-sm" />
+          <div class="sf-brand-text min-w-0">
+            <div class="text-sm font-extrabold tracking-tight truncate">StoreFlow AI</div>
+            <div class="text-[10px] text-slate-400 truncate">Oracle MCP Hub</div>
+          </div>
         </div>
-        <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-          <span>Live Oracle AI DB (OAuth 2.0)</span>
-          <span>&middot;</span>
-          <span id="sync-status" class="inline-flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Auto-syncs every 30s
-          </span>
-        </p>
+        <button type="button" id="btn-sidebar-toggle" title="Collapse sidebar"
+          class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 text-xs shrink-0">⇆</button>
       </div>
 
-      <div class="flex items-center flex-wrap gap-2">
-        <nav class="flex items-center flex-wrap gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
-          <button data-tab="hub"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">Command Hub</button>
-          <button data-tab="pos"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">POS Billing</button>
-          <button data-tab="inventory"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Inventory</button>
-          <button data-tab="invoices"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Invoices</button>
-          <button data-tab="upload"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Upload
-            Invoice</button>
-          <button data-tab="tracker"
-            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">My
-            Requests</button>
-          <button id="nav-approvals" data-tab="approvals"
-            class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Approvals
-            (<span id="pending-count">0</span>)</button>
-          <button id="nav-reports" data-tab="reports"
-            class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">AI Reports</button>
-          <button id="nav-users" data-tab="users"
-            class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Users</button>
-        </nav>
-        <button type="button" id="btn-notif-bell" title="Notifications"
-          class="relative px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-sm hover:bg-slate-100 transition">
-          🔔<span id="notif-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+      <nav class="flex-1 flex flex-col gap-1 overflow-y-auto pr-0.5">
+        <button data-tab="hub" class="tab-btn active-tab"><span>⌘</span><span class="sf-nav-label">Command Hub</span></button>
+        <button data-tab="pos" class="tab-btn"><span>🧾</span><span class="sf-nav-label">POS Billing</span></button>
+        <button data-tab="inventory" class="tab-btn"><span>📦</span><span class="sf-nav-label">Inventory</span></button>
+        <button data-tab="invoices" class="tab-btn"><span>💳</span><span class="sf-nav-label">Invoices &amp; POs</span></button>
+        <button data-tab="upload" class="tab-btn"><span>📎</span><span class="sf-nav-label">Upload Invoice</span></button>
+        <button data-tab="tracker" class="tab-btn"><span>📍</span><span class="sf-nav-label">My Requests</span></button>
+        <div class="sf-brand-text pt-3 pb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400" id="nav-mgr-divider">Manager</div>
+        <button id="nav-approvals" data-tab="approvals" class="tab-btn hidden">
+          <span>✅</span><span class="sf-nav-label flex-1">Approvals</span>
+          <span id="pending-count" class="sf-nav-badge px-1.5 py-0.5 rounded-full bg-amber-400/90 text-slate-900 text-[10px] font-bold">0</span>
         </button>
-        <button id="logout-btn"
-          class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">Logout</button>
+        <button id="nav-reports" data-tab="reports" class="tab-btn hidden"><span>📊</span><span class="sf-nav-label">AI Reports</span></button>
+        <button id="nav-users" data-tab="users" class="tab-btn hidden"><span>👥</span><span class="sf-nav-label">Users</span></button>
+      </nav>
+
+      <div class="border-t border-slate-100 pt-2.5 px-1 space-y-2">
+        <div class="sf-brand-text px-1.5">
+          <span id="role-pill" class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold"></span>
+        </div>
+        <button id="logout-btn" class="tab-btn text-rose-600 hover:bg-rose-50">
+          <span>↪</span><span class="sf-nav-label">Logout</span>
+        </button>
       </div>
-    </header>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Glassy Sticky Top Bar -->
+      <header class="sf-topbar sticky top-0 z-20 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="/icons/icon.svg" alt="StoreFlow AI" class="w-7 h-7 rounded-lg lg:hidden shrink-0" />
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight truncate">StoreFlow AI — Oracle MCP Hub</h1>
+            <p class="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+              <span>Live Oracle AI DB</span><span>&middot;</span>
+              <span id="sync-status" class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Auto-syncs every 30s</span>
+            </p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btn-theme-toggle" title="Toggle Dark / Light Mode"
+            class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-sm hover:bg-slate-100 transition">🌙</button>
+          <button type="button" id="btn-notif-bell" title="Notifications"
+            class="relative px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-sm hover:bg-slate-100 transition">
+            🔔<span id="notif-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+          </button>
+          <button type="button" id="logout-btn-mobile" class="lg:hidden px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-rose-600">Logout</button>
+        </div>
+      </header>
+
+      <main class="sf-main flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8">
 
     <!-- TAB: COMMAND HUB -->
     <section id="view-hub" class="space-y-5">
@@ -247,9 +267,29 @@
             <div id="low-stock-panel" class="space-y-2 text-sm text-slate-500">Loading live stock...</div>
           </div>
         </div>
-        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Live Stock vs Reorder</h2>
-          <div class="relative h-72 w-full"><canvas id="stock-chart"></canvas></div>
+        <div class="lg:col-span-2 space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Live Stock vs Reorder</h2>
+            <div class="relative h-64 w-full"><canvas id="stock-chart"></canvas></div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Inventory Value by Category</h2>
+            <div class="relative h-56 w-full"><canvas id="category-donut-chart"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Smart Reorder Forecasting (#10) -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Smart Reorder Forecast &amp; Burn Rate</h2>
+            <p id="forecast-meta" class="text-[11px] text-slate-400">Analyzing POS sales velocity &amp; reorder buffers…</p>
+          </div>
+          <button type="button" id="btn-forecast-po" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition">Draft Recommended PO</button>
+        </div>
+        <div id="forecast-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="sf-skeleton h-20"></div><div class="sf-skeleton h-20"></div><div class="sf-skeleton h-20"></div><div class="sf-skeleton h-20"></div>
         </div>
       </div>
     </section>
@@ -730,6 +770,17 @@
         </table>
       </div>
     </section>
+      </main>
+
+      <!-- Mobile Bottom Navigation Bar (UI #1) -->
+      <nav class="sf-bottom-nav lg:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around px-1 py-1.5">
+        <button data-tab="hub" class="tab-btn flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-semibold"><span>⌘</span><span>Hub</span></button>
+        <button data-tab="pos" class="tab-btn flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-semibold"><span>🧾</span><span>POS</span></button>
+        <button data-tab="inventory" class="tab-btn flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-semibold"><span>📦</span><span>Stock</span></button>
+        <button data-tab="invoices" class="tab-btn flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-semibold"><span>💳</span><span>Bills</span></button>
+        <button data-tab="tracker" class="tab-btn flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-semibold"><span>📍</span><span>Queue</span></button>
+      </nav>
+    </div>
   </div>
 
   <!-- NOTIFICATION BELL SLIDE-OVER DRAWER (#8) -->
@@ -915,6 +966,8 @@
     let usersList = [];
     let chatHistory = [];
     let stockChart = null;
+    let categoryDonutChart = null;
+    let forecastItems = [];
     let reportChart = null;
     let pollTimer = null;
 
@@ -1012,6 +1065,7 @@
       reportFilterPill = { col: null, val: "ALL" };
 
       if (stockChart) { stockChart.destroy(); stockChart = null; }
+      if (categoryDonutChart) { categoryDonutChart.destroy(); categoryDonutChart = null; }
       if (reportChart) { reportChart.destroy(); reportChart = null; }
 
       document.getElementById("kpi-skus").textContent = "—";
@@ -1064,12 +1118,20 @@
         const el = document.getElementById(`view-${t}`);
         if (el) el.classList.toggle("hidden", t !== id);
       });
+      const div = document.getElementById("nav-mgr-divider");
+      if (div) div.classList.toggle("hidden", !isManager());
       document.querySelectorAll(".tab-btn").forEach(b => {
+        if (!b.dataset.tab) return;
         const active = b.dataset.tab === id;
         const hideTab = (b.id === "nav-approvals" || b.id === "nav-users" || b.id === "nav-reports") && !isManager();
-        b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold transition ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
+        b.classList.toggle("hidden", hideTab);
+        b.classList.toggle("active-tab", active);
+        if (b.closest(".sf-bottom-nav")) {
+          b.classList.toggle("text-indigo-600", active);
+          b.classList.toggle("text-slate-500", !active);
+        }
       });
-      if (id === "hub") renderChart();
+      if (id === "hub") { renderChart(); loadForecast(); }
       if (id === "pos" && typeof window.initPosTerminal === "function") window.initPosTerminal();
       if (id === "invoices" && typeof window.loadInvoicesTab === "function") window.loadInvoicesTab();
       if (id === "users") loadUsers();
@@ -1098,6 +1160,7 @@
         renderTracker();
         renderApprovals();
         renderChart();
+        if (!document.getElementById("view-hub").classList.contains("hidden")) loadForecast();
       } catch (err) {
         console.error("Refresh failed:", err);
         syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Sync error`;
@@ -1133,25 +1196,104 @@
     }
 
     function renderChart() {
+      const dark = document.documentElement.classList.contains("dark");
+      const tickColor = dark ? "#94a3b8" : "#64748b";
+      const gridColor = dark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.06)";
+
       const ctx = document.getElementById("stock-chart").getContext("2d");
       if (stockChart) { stockChart.destroy(); stockChart = null; }
-      if (!inventory.length) return;
-      stockChart = new Chart(ctx, {
-        type: "bar",
-        data: {
-          labels: inventory.map(i => String(i.sku || "").replace("SKU-", "#")),
-          datasets: [
-            {
-              label: "Available",
-              data: inventory.map(i => Number(i.qty || 0)),
-              backgroundColor: inventory.map(i => Number(i.qty) === 0 ? "#e11d48" : Number(i.qty) < 10 ? "#f59e0b" : "#10b981"),
-              borderRadius: 6,
+      if (inventory.length) {
+        stockChart = new Chart(ctx, {
+          type: "bar",
+          data: {
+            labels: inventory.slice(0, 14).map(i => String(i.sku || "").replace("SKU-", "#")),
+            datasets: [
+              {
+                label: "Available",
+                data: inventory.slice(0, 14).map(i => Number(i.qty || 0)),
+                backgroundColor: inventory.slice(0, 14).map(i => Number(i.qty) === 0 ? "#e11d48" : Number(i.qty) < 10 ? "#f59e0b" : "#10b981"),
+                borderRadius: 6,
+              },
+              { label: "Reorder", data: inventory.slice(0, 14).map(i => Number(i.reorder_level || 0)), backgroundColor: dark ? "#475569" : "#cbd5e1", borderRadius: 6 },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: tickColor, boxWidth: 10, font: { size: 11 } } } },
+            scales: {
+              y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } },
+              x: { ticks: { color: tickColor, font: { size: 10 } }, grid: { display: false } },
             },
-            { label: "Reorder", data: inventory.map(i => Number(i.reorder_level || 0)), backgroundColor: "#cbd5e1", borderRadius: 6 },
-          ],
+          },
+        });
+      }
+
+      // Category Value Donut Chart (UI #3)
+      const donutEl = document.getElementById("category-donut-chart");
+      if (!donutEl) return;
+      if (categoryDonutChart) { categoryDonutChart.destroy(); categoryDonutChart = null; }
+      if (!inventory.length) return;
+      const byCat = new Map();
+      for (const it of inventory) {
+        const c = it.category || "General";
+        byCat.set(c, (byCat.get(c) || 0) + Number(it.qty || 0) * Number(it.unit_price || 0));
+      }
+      const labels = [...byCat.keys()];
+      const values = labels.map(l => Math.round(byCat.get(l)));
+      categoryDonutChart = new Chart(donutEl.getContext("2d"), {
+        type: "doughnut",
+        data: {
+          labels,
+          datasets: [{
+            data: values,
+            backgroundColor: labels.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]),
+            borderColor: dark ? "#111827" : "#ffffff",
+            borderWidth: 2,
+          }],
         },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: "60%",
+          plugins: {
+            legend: { position: "bottom", labels: { color: tickColor, boxWidth: 10, font: { size: 10 } } },
+            tooltip: { callbacks: { label: (item) => `${item.label}: ${fmtINR(item.raw)}` } },
+          },
+        },
       });
+    }
+
+    async function loadForecast() {
+      const grid = document.getElementById("forecast-grid");
+      const meta = document.getElementById("forecast-meta");
+      if (!grid) return;
+      try {
+        const r = await fetch("/api/insights/forecast", { cache: "no-store" });
+        const d = await r.json().catch(() => ({}));
+        forecastItems = Array.isArray(d.items) ? d.items : [];
+        if (meta) {
+          meta.textContent = d.salesAnalyzed
+            ? `Based on ${d.salesAnalyzed} POS sale(s) over ${d.spanDays}d window · ${d.urgentCount || 0} SKU(s) need attention`
+            : `Using baseline reorder velocity (record POS sales for live burn rates) · ${d.urgentCount || 0} SKU(s) need attention`;
+        }
+        const top = forecastItems.slice(0, 4);
+        grid.innerHTML = top.length ? top.map(f => `
+          <div class="p-3.5 rounded-xl border ${f.urgency === "CRITICAL" ? "border-rose-200 bg-rose-50/50" : f.urgency === "SOON" ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-slate-50/50"} space-y-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-mono text-[10px] font-bold text-slate-500">${escapeHtml(f.sku)}</span>
+              <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${f.urgency === "CRITICAL" ? "bg-rose-600 text-white" : f.urgency === "SOON" ? "bg-amber-500 text-white" : "bg-emerald-100 text-emerald-700"}">${escapeHtml(f.urgency)}</span>
+            </div>
+            <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(f.name)}</div>
+            <div class="flex justify-between text-[11px] text-slate-600">
+              <span>${f.dailyVelocity}/day</span>
+              <span class="font-bold">${f.daysLeft >= 999 ? "Stable" : `~${f.daysLeft}d left`}</span>
+            </div>
+            ${f.recommendedPoQty > 0 ? `<div class="text-[10px] font-semibold text-indigo-600">Suggested PO: +${f.recommendedPoQty} units</div>` : `<div class="text-[10px] text-emerald-600">No reorder needed</div>`}
+          </div>`).join("") : `<div class="col-span-full text-xs text-slate-400">No inventory items to forecast.</div>`;
+      } catch {
+        grid.innerHTML = `<div class="col-span-full text-xs text-slate-400">Forecast unavailable right now.</div>`;
+      }
     }
 
     function populateCategoryFilter() {
@@ -1953,13 +2095,22 @@
           .slice(0, 40);
 
         await html2pdf().set({
-          margin: [8, 8, 8, 8],
+          margin: [10, 8, 12, 8],
           filename: `${currentReport.id}_${safeSlug || "report"}.pdf`,
           image: { type: "jpeg", quality: 0.96 },
           html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
           pagebreak: { mode: ["css", "legacy"] },
-        }).from(wrapper).save();
+        }).from(wrapper).toPdf().get("pdf").then(pdf => {
+          const totalPages = pdf.internal.getNumberOfPages();
+          for (let i = 1; i <= totalPages; i++) {
+            pdf.setPage(i);
+            pdf.setFontSize(8);
+            pdf.setTextColor(148, 163, 184);
+            pdf.text(`StoreFlow AI · ${currentReport.id}`, 10, 291);
+            pdf.text(`Page ${i} of ${totalPages}`, 200, 291, { align: "right" });
+          }
+        }).save();
 
         toast(`Downloaded ${currentReport.id}.pdf!`);
       } catch (err) {
@@ -2298,8 +2449,11 @@
           <div class="space-y-3 text-slate-800">
             <div class="flex justify-between font-bold"><span>${escapeHtml(ext.invoiceNo)} · ${escapeHtml(ext.vendor)}</span><span>${fmtINR(ext.total)}</span></div>
             ${(ext.items || []).map(it => `
-              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs gap-2">
-                <span><strong>${escapeHtml(it.sku)}</strong> ${it.name ? `· ${escapeHtml(it.name)}` : ""} (+${it.qtyDelta} units) ${it.exists === false ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">NEW SKU</span>` : ""}</span>
+              <div class="p-2.5 rounded-xl border ${it.priceAnomaly ? "bg-amber-50 border-amber-300" : "bg-slate-50 border-slate-200"} flex justify-between items-center text-xs gap-2">
+                <div>
+                  <span><strong>${escapeHtml(it.sku)}</strong> ${it.name ? `· ${escapeHtml(it.name)}` : ""} (+${it.qtyDelta} units) ${it.exists === false ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">NEW SKU</span>` : ""}</span>
+                  ${it.priceAnomaly ? `<div class="mt-0.5 text-[10.5px] font-bold text-amber-800">⚠ Price anomaly: billed ${fmtINR(it.unitCost)} vs DB ${fmtINR(it.currentPrice)} (${it.priceChangePct > 0 ? "+" : ""}${it.priceChangePct}%)</div>` : ""}
+                </div>
                 <span class="font-bold text-emerald-700 shrink-0">${it.currentQty} → ${it.afterQty}</span>
               </div>`).join("")}
             <button id="submit-inv-btn" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Submit Invoice for Approval</button>
@@ -2421,6 +2575,36 @@
     window.getRequestsList = () => requests;
     if (typeof window.bindPosEvents === "function") window.bindPosEvents();
     if (typeof window.bindOpsEvents === "function") window.bindOpsEvents();
+
+    // Phase 4: Theme toggle, Sidebar collapse, Mobile logout, Forecast PO, PWA SW registration
+    function applyTheme(mode) {
+      const isDark = mode === "dark";
+      document.documentElement.classList.toggle("dark", isDark);
+      const tBtn = document.getElementById("btn-theme-toggle");
+      if (tBtn) tBtn.textContent = isDark ? "☀️" : "🌙";
+      try { localStorage.setItem("sf_theme", isDark ? "dark" : "light"); } catch {}
+      if (inventory.length) renderChart();
+      if (currentReport) renderReportChart();
+    }
+    applyTheme((() => { try { return localStorage.getItem("sf_theme") || "light"; } catch { return "light"; } })());
+    document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+      applyTheme(document.documentElement.classList.contains("dark") ? "light" : "dark");
+    });
+    document.getElementById("btn-sidebar-toggle")?.addEventListener("click", () => {
+      document.getElementById("sf-sidebar")?.classList.toggle("collapsed");
+    });
+    document.getElementById("logout-btn-mobile")?.addEventListener("click", () => {
+      document.getElementById("logout-btn")?.click();
+    });
+    document.getElementById("btn-forecast-po")?.addEventListener("click", () => {
+      const recs = forecastItems.filter(f => f.recommendedPoQty > 0).map(f => ({
+        sku: f.sku, name: f.name, qty: f.recommendedPoQty, unitCost: f.unitPrice,
+      }));
+      if (typeof window.openPoModal === "function") window.openPoModal(recs.length ? recs : null);
+    });
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
 
     // Restore logged-in session across page refresh
     (async function restoreSession() {

@@ -1,0 +1,263 @@
+/* StoreFlow AI — Phase 4 Theme, Glassmorphism, Skeleton Loaders, Sidebar & Mobile Nav */
+:root {
+  --sf-bg: #f8fafc;
+  --sf-surface: #ffffff;
+  --sf-surface-2: #f1f5f9;
+  --sf-border: #e2e8f0;
+  --sf-text: #0f172a;
+  --sf-muted: #64748b;
+  --sf-glass: rgba(255, 255, 255, 0.82);
+}
+
+html.dark {
+  --sf-bg: #0b1120;
+  --sf-surface: #111827;
+  --sf-surface-2: #1e293b;
+  --sf-border: #1f2937;
+  --sf-text: #f1f5f9;
+  --sf-muted: #94a3b8;
+  --sf-glass: rgba(15, 23, 42, 0.82);
+}
+
+body {
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Smooth Dark Mode Overrides for existing Tailwind light utility cards */
+html.dark .bg-white {
+  background-color: var(--sf-surface) !important;
+}
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/50 {
+  background-color: #162032 !important;
+}
+html.dark .bg-slate-100 {
+  background-color: #1e293b !important;
+}
+html.dark .border-slate-200,
+html.dark .border-slate-100,
+html.dark .border-slate-300 {
+  border-color: #263244 !important;
+}
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1f2a3c !important;
+}
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+/* Dark-mode tinted surfaces & badges so contrast stays razor sharp */
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/40,
+html.dark .bg-amber-50\/50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+html.dark .border-amber-200,
+html.dark .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+html.dark .text-amber-700,
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
+  color: #fcd34d !important;
+}
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/40,
+html.dark .bg-rose-50\/50 {
+  background-color: rgba(225, 29, 72, 0.14) !important;
+}
+html.dark .border-rose-200,
+html.dark .border-rose-300 {
+  border-color: rgba(225, 29, 72, 0.35) !important;
+}
+html.dark .text-rose-700,
+html.dark .text-rose-600 {
+  color: #fda4af !important;
+}
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+html.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+html.dark .text-emerald-700,
+html.dark .text-emerald-800 {
+  color: #6ee7b7 !important;
+}
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-50\/40,
+html.dark .bg-indigo-50\/50 {
+  background-color: rgba(79, 70, 229, 0.18) !important;
+}
+html.dark .text-indigo-700,
+html.dark .text-indigo-600 {
+  color: #a5b4fc !important;
+}
+html.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.22) !important;
+}
+html.dark .bg-rose-100 {
+  background-color: rgba(225, 29, 72, 0.22) !important;
+}
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.22) !important;
+}
+html.dark .bg-indigo-100 {
+  background-color: rgba(79, 70, 229, 0.26) !important;
+}
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-100:hover {
+  background-color: #1e293b !important;
+}
+html.dark #printable-receipt,
+html.dark #printable-receipt * {
+  /* Keep printed receipts crisp light mode */
+  color-scheme: light;
+}
+html.dark #printable-receipt {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+html.dark #printable-receipt .text-slate-900,
+html.dark #printable-receipt .text-slate-800,
+html.dark #printable-receipt .text-slate-700,
+html.dark #printable-receipt .text-slate-600 {
+  color: #0f172a !important;
+}
+html.dark .sf-topbar {
+  background: var(--sf-glass);
+  border-color: var(--sf-border);
+}
+html.dark .sf-sidebar {
+  background: var(--sf-surface);
+  border-color: var(--sf-border);
+}
+html.dark .sf-bottom-nav {
+  background: var(--sf-glass);
+  border-color: var(--sf-border);
+}
+html.dark .sf-sidebar .tab-btn.active-tab {
+  background-color: #4f46e5 !important;
+  color: #ffffff !important;
+}
+
+/* Glassy Top Bar */
+.sf-topbar {
+  background: var(--sf-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--sf-border);
+}
+
+/* Desktop Sidebar */
+.sf-sidebar {
+  background: var(--sf-surface);
+  border-right: 1px solid var(--sf-border);
+}
+.sf-sidebar .tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.58rem 0.78rem;
+  border-radius: 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--sf-muted);
+  transition: all 0.15s ease;
+}
+.sf-sidebar .tab-btn:hover {
+  background: var(--sf-surface-2);
+  color: var(--sf-text);
+}
+.sf-sidebar .tab-btn.active-tab {
+  background: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+.sf-sidebar.collapsed {
+  width: 72px !important;
+}
+.sf-sidebar.collapsed .sf-nav-label,
+.sf-sidebar.collapsed .sf-brand-text,
+.sf-sidebar.collapsed .sf-nav-badge {
+  display: none !important;
+}
+.sf-sidebar.collapsed .tab-btn {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* Mobile Bottom Nav */
+.sf-bottom-nav {
+  background: var(--sf-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--sf-border);
+}
+
+/* Animated Shimmer Skeletons (UI #3) */
+@keyframes sf-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.sf-skeleton {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+  animation: sf-shimmer 1.3s ease-in-out infinite;
+  border-radius: 0.5rem;
+}
+html.dark .sf-skeleton {
+  background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+  background-size: 200% 100%;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.5);
+}
+
+/* Print hides shell chrome */
+@media print {
+  .sf-sidebar,
+  .sf-topbar,
+  .sf-bottom-nav {
+    display: none !important;
+  }
+  .sf-main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}

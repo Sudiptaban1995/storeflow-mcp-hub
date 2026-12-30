@@ -327,6 +327,12 @@ Keep the exact SKU code printed on the invoice (even if it is a new SKU not in e
     const existing = stockMap.get(skuCode);
     const exists = Boolean(existing);
     const currentQty = exists ? Number(existing.qty ?? 0) : 0;
+    const currentPrice = exists ? Number(existing.unit_price ?? 0) : 0;
+    const priceChangePct =
+      exists && currentPrice > 0 && unitCost > 0
+        ? Math.round(((unitCost - currentPrice) / currentPrice) * 1000) / 10
+        : 0;
+    const priceAnomaly = exists && Math.abs(priceChangePct) >= 15;
     return {
       ...item,
       sku: skuCode,
@@ -334,6 +340,9 @@ Keep the exact SKU code printed on the invoice (even if it is a new SKU not in e
       unitCost,
       exists,
       currentQty,
+      currentPrice,
+      priceChangePct,
+      priceAnomaly,
       afterQty: currentQty + qtyDelta,
     };
   });
@@ -649,9 +658,10 @@ function computeVerifiedKpis(datasets, primaryResult) {
     { label: "Matched Records", value: primaryResult.totalMatched, format: "number", note: `of ${primaryResult.sourceCount} in ${primaryResult.table}` },
   ];
 
-  // Add primary numeric aggregate directly from the query result (prefer totals over unit_price)
-  const nonUnitCurrency = primaryResult.currencyFields.filter((c) => c !== "unit_price");
-  const preferredOrder = ["restock_cost", "stock_value", "total_amount", "amount"];
+  // Add primary numeric aggregate directly from the query result (avoid duplicating restock_cost on sf_inventory)
+  const skipDup = primaryResult.table === "sf_inventory" ? ["unit_price", "restock_cost"] : ["unit_price"];
+  const nonUnitCurrency = primaryResult.currencyFields.filter((c) => !skipDup.includes(c));
+  const preferredOrder = ["stock_value", "total_amount", "amount", "restock_cost"];
   const firstCurrency =
     preferredOrder.find((c) => nonUnitCurrency.includes(c)) ||
     nonUnitCurrency[0] ||

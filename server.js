@@ -645,6 +645,68 @@ app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
   }
 });
 
+// --- Smart Reorder Forecasting & Burn-Rate Insights (#10) ---
+app.get("/api/insights/forecast", async (_req, res) => {
+  try {
+    const rawInv = await callMcpTool("mcp/inventory.js", "get_stock_levels");
+    const inventory = Array.isArray(rawInv) ? rawInv : [];
+    const sales = loadPosSales();
+
+    // Aggregate sold units per SKU across recorded POS sales
+    const soldMap = new Map();
+    const dates = sales.map((s) => new Date(s.createdAt).getTime()).filter((t) => !Number.isNaN(t));
+    const spanDays = dates.length >= 2 ? Math.max(1, Math.round((Math.max(...dates) - Math.min(...dates)) / 86400000)) : 7;
+
+    for (const s of sales) {
+      for (const it of s.items || []) {
+        const sku = String(it.sku || "").toUpperCase();
+        soldMap.set(sku, (soldMap.get(sku) || 0) + Number(it.qty || 0));
+      }
+    }
+
+    const items = inventory.map((it) => {
+      const sku = String(it.sku || "").toUpperCase();
+      const qty = Number(it.qty || 0);
+      const reorder = Math.max(1, Number(it.reorder_level || 10));
+      const soldRecent = soldMap.get(sku) || 0;
+      const measuredDaily = soldRecent > 0 ? soldRecent / spanDays : 0;
+      // Fallback heuristic if no POS sales yet for this SKU: assume reorder_level covers ~10 days
+      const dailyVelocity = measuredDaily > 0 ? Number(measuredDaily.toFixed(2)) : Number((reorder / 10).toFixed(2));
+      const daysLeft = dailyVelocity > 0 ? Math.round((qty / dailyVelocity) * 10) / 10 : 999;
+      const targetQty = Math.max(reorder * 2, Math.ceil(dailyVelocity * 14));
+      const recommendedPoQty = qty < reorder || daysLeft <= 7 ? Math.max(5, targetQty - qty) : 0;
+      const urgency =
+        qty === 0 || daysLeft <= 3 ? "CRITICAL" : qty < reorder || daysLeft <= 10 ? "SOON" : "HEALTHY";
+
+      return {
+        sku,
+        name: it.name,
+        category: it.category || "Electronics",
+        qty,
+        reorderLevel: reorder,
+        unitPrice: Number(it.unit_price || 0),
+        soldRecent,
+        dailyVelocity,
+        source: measuredDaily > 0 ? "pos_sales" : "baseline",
+        daysLeft,
+        recommendedPoQty,
+        urgency,
+      };
+    });
+
+    items.sort((a, b) => a.daysLeft - b.daysLeft);
+    res.json({
+      spanDays,
+      salesAnalyzed: sales.length,
+      items,
+      urgentCount: items.filter((i) => i.urgency !== "HEALTHY").length,
+    });
+  } catch (err) {
+    console.error("[FORECAST]", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- Notifications Center (#8) ---
 app.get("/api/notifications", (req, res) => {
   const role = String(req.query.role || "all").toLowerCase();
