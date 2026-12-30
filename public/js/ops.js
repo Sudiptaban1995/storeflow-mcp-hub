@@ -70,6 +70,11 @@
 
   // --- Invoices & Payments Tab (#3) ---
   window.loadInvoicesTab = async function () {
+    const tbody = document.getElementById("invoices-tab-tbody");
+    if (tbody && !opsInvoices.length) {
+      tbody.innerHTML = Array.from({ length: 4 }, () => `<tr><td colspan="6" class="px-4 py-3"><div class="sf-skeleton h-6 w-full"></div></td></tr>`).join("");
+    }
+    if (typeof window.startTopProgress === "function") window.startTopProgress();
     try {
       const [invRes, poRes] = await Promise.all([
         fetch("/api/invoices", { cache: "no-store" }).then((r) => r.json()),
@@ -81,6 +86,8 @@
       renderPurchaseOrdersList();
     } catch (err) {
       showToast("Failed to load invoices: " + err.message, true);
+    } finally {
+      if (typeof window.endTopProgress === "function") window.endTopProgress();
     }
   };
 

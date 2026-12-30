@@ -13,7 +13,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <link rel="stylesheet" href="/css/app.css?v=2" />
+  <link rel="stylesheet" href="/css/app.css?v=3" />
   <script src="/js/productArt.js"></script>
   <script src="/js/pos.js"></script>
   <script src="/js/ops.js"></script>
@@ -79,6 +79,27 @@
 </head>
 
 <body class="min-h-screen antialiased">
+
+  <!-- Layer 2: Ultra-thin Top Progress Bar (background syncs & tab fetches) -->
+  <div id="sf-top-progress" aria-hidden="true"></div>
+
+  <!-- Layer 1: Glassy Branded Oracle Live-Sync Loader (first load / login only) -->
+  <div id="sf-oracle-loader" class="sf-loader-hide" role="status" aria-live="polite">
+    <div class="sf-loader-card">
+      <div class="sf-orbit-wrap">
+        <div class="sf-orbit-outer"></div>
+        <div class="sf-orbit-inner"></div>
+        <img src="/icons/icon.svg" alt="StoreFlow AI" class="sf-orbit-icon" />
+      </div>
+      <div class="text-base font-extrabold tracking-tight text-slate-900">Syncing Live Data</div>
+      <p id="sf-loader-subtitle" class="text-xs text-slate-500 mt-1">Connecting to Oracle Autonomous AI DB…</p>
+      <div class="sf-loader-bar-track"><div class="sf-loader-bar-fill"></div></div>
+      <div class="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-600">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 pulse-dot"></span>
+        <span id="sf-loader-step">OAuth 2.0 · Multi-MCP</span>
+      </div>
+    </div>
+  </div>
 
   <!-- LOGIN SCREEN -->
   <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
@@ -972,6 +993,46 @@
     let forecastItems = [];
     let reportChart = null;
     let pollTimer = null;
+    let activeSyncCount = 0;
+
+    function startTopProgress() {
+      activeSyncCount++;
+      document.getElementById("sf-top-progress")?.classList.add("active");
+    }
+
+    function endTopProgress() {
+      activeSyncCount = Math.max(0, activeSyncCount - 1);
+      if (activeSyncCount === 0) {
+        document.getElementById("sf-top-progress")?.classList.remove("active");
+      }
+    }
+
+    function showOracleLoader(subtitle = "Connecting to Oracle Autonomous AI DB…", step = "OAuth 2.0 · Multi-MCP") {
+      const el = document.getElementById("sf-oracle-loader");
+      if (!el) return;
+      const sub = document.getElementById("sf-loader-subtitle");
+      const st = document.getElementById("sf-loader-step");
+      if (sub) sub.textContent = subtitle;
+      if (st) st.textContent = step;
+      el.classList.remove("sf-loader-hide");
+    }
+
+    function hideOracleLoader() {
+      document.getElementById("sf-oracle-loader")?.classList.add("sf-loader-hide");
+    }
+
+    function renderInitialSkeletons() {
+      ["kpi-skus", "kpi-units", "kpi-low", "kpi-zero"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = `<span class="inline-block sf-skeleton h-7 w-14 align-middle"></span>`;
+      });
+      const invBody = document.getElementById("inv-tbody");
+      if (invBody && !inventory.length) {
+        invBody.innerHTML = Array.from({ length: 5 }, () =>
+          `<tr><td colspan="7" class="px-4 py-3"><div class="sf-skeleton h-6 w-full"></div></td></tr>`
+        ).join("");
+      }
+    }
 
     // Inventory filter state
     let invFilterStatus = "ALL";
@@ -1140,8 +1201,13 @@
       if (id === "reports" && currentReport) renderReportChart();
     }
 
-    async function refreshData() {
+    async function refreshData({ showSplash = false } = {}) {
       const syncEl = document.getElementById("sync-status");
+      startTopProgress();
+      if (showSplash) {
+        renderInitialSkeletons();
+        showOracleLoader("Fetching live inventory, invoices & approvals…", "Oracle Autonomous AI DB");
+      }
       try {
         const reqUrl = isManager()
           ? "/api/requests"
@@ -1154,6 +1220,9 @@
         if (reqRes.error) throw new Error(reqRes.error);
         inventory = Array.isArray(invRes.items) ? invRes.items : [];
         requests = (Array.isArray(reqRes.items) ? reqRes.items : []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        if (showSplash) {
+          showOracleLoader("Rendering charts & workspace…", "Almost ready");
+        }
         if (typeof window.refreshNotifications === "function") window.refreshNotifications();
         syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Synced ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
         renderKPIs();
@@ -1166,6 +1235,9 @@
       } catch (err) {
         console.error("Refresh failed:", err);
         syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Sync error`;
+      } finally {
+        endTopProgress();
+        if (showSplash) setTimeout(hideOracleLoader, 240);
       }
     }
 
@@ -2156,7 +2228,7 @@
         localStorage.setItem("sf_token", data.token);
         enterApp(data.user);
         clearInterval(pollTimer);
-        await refreshData();
+        await refreshData({ showSplash: true });
         pollTimer = setInterval(refreshData, 30000);
       } catch (ex) {
         err.textContent = "Network error: " + ex.message;
@@ -2568,6 +2640,8 @@
     // Expose helpers for POS & Ops modules
     window.toast = toast;
     window.refreshData = refreshData;
+    window.startTopProgress = startTopProgress;
+    window.endTopProgress = endTopProgress;
     window.switchTab = switchTab;
     window.decide = decide;
     window.createStockReq = createStockReq;
@@ -2658,7 +2732,7 @@
         const data = await r.json();
         enterApp(data.user);
         clearInterval(pollTimer);
-        await refreshData();
+        await refreshData({ showSplash: true });
         pollTimer = setInterval(refreshData, 30000);
       } catch {
         localStorage.removeItem("sf_token");

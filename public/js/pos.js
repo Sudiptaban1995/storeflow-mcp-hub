@@ -151,6 +151,11 @@
   }
 
   window.initPosTerminal = async function () {
+    const grid = document.getElementById("pos-catalog");
+    if (grid && !posItems.length) {
+      grid.innerHTML = Array.from({ length: 6 }, () => `<div class="sf-skeleton h-24 rounded-2xl"></div>`).join("");
+    }
+    if (typeof window.startTopProgress === "function") window.startTopProgress();
     try {
       const [cfgRes, invRes, salesRes] = await Promise.all([
         fetch("/api/pos/config", { cache: "no-store" }).then((r) => r.json()),
@@ -170,6 +175,8 @@
       updateTodaySalesBadge();
     } catch (err) {
       showToast("POS load failed: " + err.message, true);
+    } finally {
+      if (typeof window.endTopProgress === "function") window.endTopProgress();
     }
   };
 
