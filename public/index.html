@@ -1620,7 +1620,7 @@
     }
 
     async function loadUsers() {
-      const token = localStorage.getItem("sf_token");
+      const token = sessionStorage.getItem("sf_token");
       if (!token || !isManager()) return;
       try {
         const r = await fetch("/api/users", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
@@ -1644,7 +1644,7 @@
       const user = usersList.find(u => String(u.id) === String(id));
       const label = user?.email || `ID ${id}`;
       if (!confirm(`Delete user ${label}?`)) return;
-      const token = localStorage.getItem("sf_token");
+      const token = sessionStorage.getItem("sf_token");
       try {
         const r = await fetch(`/api/users/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
         if (!r.ok) return toast("Failed to delete user.", true);
@@ -1713,7 +1713,7 @@
     }
 
     async function runReportGeneration(idea) {
-      const token = localStorage.getItem("sf_token");
+      const token = sessionStorage.getItem("sf_token");
       if (!token) return toast("Please log in as Manager first.", true);
       if (!idea.trim()) return toast("Please enter a report idea first.", true);
 
@@ -2225,7 +2225,7 @@
         });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) { err.textContent = data.error || "Login failed"; err.classList.remove("hidden"); return; }
-        localStorage.setItem("sf_token", data.token);
+        sessionStorage.setItem("sf_token", data.token);
         enterApp(data.user);
         clearInterval(pollTimer);
         await refreshData({ showSplash: true });
@@ -2242,7 +2242,7 @@
     document.getElementById("logout-btn").addEventListener("click", () => {
       clearInterval(pollTimer);
       currentUser = null;
-      localStorage.removeItem("sf_token");
+      sessionStorage.removeItem("sf_token"); localStorage.removeItem("sf_token");
       document.getElementById("app-shell").classList.add("hidden");
       resetDashboardState();
       switchTab("hub");
@@ -2335,7 +2335,7 @@
 
     document.getElementById("create-user-form").addEventListener("submit", async e => {
       e.preventDefault();
-      const token = localStorage.getItem("sf_token");
+      const token = sessionStorage.getItem("sf_token");
       const payload = {
         name: document.getElementById("u-name").value.trim(),
         email: document.getElementById("u-email").value.trim(),
@@ -2722,20 +2722,21 @@
       });
     }
 
-    // Restore logged-in session across page refresh
+    // Restore logged-in session across page refresh (sessionStorage clears on tab/browser/app close)
     (async function restoreSession() {
-      const saved = localStorage.getItem("sf_token");
+      try { localStorage.removeItem("sf_token"); } catch {}
+      const saved = sessionStorage.getItem("sf_token");
       if (!saved) return;
       try {
         const r = await fetch("/api/me", { headers: { Authorization: `Bearer ${saved}` } });
-        if (!r.ok) { localStorage.removeItem("sf_token"); return; }
+        if (!r.ok) { sessionStorage.removeItem("sf_token"); localStorage.removeItem("sf_token"); return; }
         const data = await r.json();
         enterApp(data.user);
         clearInterval(pollTimer);
         await refreshData({ showSplash: true });
         pollTimer = setInterval(refreshData, 30000);
       } catch {
-        localStorage.removeItem("sf_token");
+        sessionStorage.removeItem("sf_token"); localStorage.removeItem("sf_token");
       }
     })();
   </script>
