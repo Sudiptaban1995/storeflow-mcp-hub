@@ -186,6 +186,9 @@ html.dark .sf-sidebar .tab-btn.active-tab {
   color: var(--sf-muted);
   transition: all 0.15s ease;
 }
+.sf-sidebar .tab-btn.hidden {
+  display: none !important;
+}
 .sf-sidebar .tab-btn:hover {
   background: var(--sf-surface-2);
   color: var(--sf-text);
