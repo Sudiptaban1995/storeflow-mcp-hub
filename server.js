@@ -2,11 +2,15 @@ import express from "express";
 import multer from "multer";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import * as XLSX from "xlsx";
 import "dotenv/config";
 import { ordsRequest } from "./db.js";
 import { callMcpTool, generateStatement, extractInvoiceFromFile, generateInteractiveReport } from "./orchestrator.js";
-import { sendApprovalAlerts } from "./notify.js";
+import { sendApprovalAlerts, sendPosReceiptAlert } from "./notify.js";
+import { INDIAN_STATES, DEFAULT_STORE_CONFIG, calculateGstInvoice, getSkuTaxProfile } from "./utils/gst.js";
+import { buildReceiptPdfBuffer } from "./utils/pdfReceipt.js";
 import {
   authenticateUser,
   recordLoginForRole,
@@ -172,6 +176,216 @@ app.delete("/api/users/:id", requireManager, async (req, res) => {
 app.post("/api/invoices/poll-gmail", requireManager, async (_req, res) => {
   const result = await pollGmailForInvoices(queueApprovalRequest);
   res.json(result);
+});
+
+// --- POS Sales Persistence (gracefully stored in data/pos_sales.json until sf_sales DDL is applied) ---
+const POS_SALES_FILE = path.resolve(process.cwd(), "data", "pos_sales.json");
+
+function loadPosSales() {
+  try {
+    if (!fs.existsSync(POS_SALES_FILE)) return [];
+    const arr = JSON.parse(fs.readFileSync(POS_SALES_FILE, "utf8"));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePosSales(sales) {
+  fs.mkdirSync(path.dirname(POS_SALES_FILE), { recursive: true });
+  fs.writeFileSync(POS_SALES_FILE, JSON.stringify(sales.slice(0, 200), null, 2), "utf8");
+}
+
+function generatePosInvoiceNo() {
+  const datePart = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).replaceAll("-", "");
+  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `POS-${datePart}-${rand}`;
+}
+
+// --- POS Billing Endpoints (Indian State-Wise GST + Stock Deduction + PDF Receipt + Slack) ---
+app.get("/api/pos/config", (_req, res) => {
+  res.json({
+    store: DEFAULT_STORE_CONFIG,
+    states: INDIAN_STATES,
+  });
+});
+
+app.get("/api/inventory/enriched", async (_req, res) => {
+  try {
+    const items = await callMcpTool("mcp/inventory.js", "get_stock_levels");
+    const enriched = (Array.isArray(items) ? items : []).map((it) => {
+      const tax = getSkuTaxProfile(it);
+      return { ...it, hsn: it.hsn_code || tax.hsn, gstRate: it.gst_rate ?? tax.gstRate };
+    });
+    res.json({ items: enriched });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/pos/sales", (_req, res) => {
+  res.json({ items: loadPosSales() });
+});
+
+app.get("/api/pos/sales/:invoiceNo", (req, res) => {
+  const sale = loadPosSales().find((s) => s.invoiceNo === req.params.invoiceNo);
+  if (!sale) return res.status(404).json({ error: "Receipt not found" });
+  res.json({ sale });
+});
+
+app.get("/api/pos/sales/:invoiceNo/pdf", async (req, res) => {
+  try {
+    const sale = loadPosSales().find((s) => s.invoiceNo === req.params.invoiceNo);
+    if (!sale) return res.status(404).send("Receipt not found");
+    const pdfBuffer = await buildReceiptPdfBuffer(sale);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${sale.invoiceNo}_receipt.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    console.error("[POS_PDF]", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/pos/checkout", async (req, res) => {
+  try {
+    const {
+      items = [],
+      placeOfSupply = DEFAULT_STORE_CONFIG.storeState,
+      billDiscountPct = 0,
+      customerName = "Walk-in Customer",
+      customerPhone = "",
+      customerGstin = "",
+      paymentMethod = "CASH",
+      cashTendered = null,
+      paymentMeta = {},
+      cashier = "Store Associate",
+    } = req.body ?? {};
+
+    if (!Array.isArray(items) || !items.length) {
+      return res.status(400).json({ error: "Cart is empty. Scan or add at least one item." });
+    }
+
+    const method = String(paymentMethod || "CASH").trim().toUpperCase();
+    if (!["CASH", "CARD", "UPI"].includes(method)) {
+      return res.status(400).json({ error: "Payment method must be CASH, CARD, or UPI." });
+    }
+
+    // 1. Validate against live Oracle inventory before deducting anything
+    const liveInventory = await callMcpTool("mcp/inventory.js", "get_stock_levels");
+    const invMap = new Map(
+      (Array.isArray(liveInventory) ? liveInventory : []).map((it) => [String(it.sku || "").trim().toUpperCase(), it])
+    );
+
+    const validatedLines = [];
+    for (const line of items) {
+      const sku = String(line.sku || "").trim().toUpperCase();
+      const qty = Math.max(0, Math.floor(Number(line.qty || 0)));
+      if (!sku || qty <= 0) return res.status(400).json({ error: `Invalid quantity for SKU ${sku || "unknown"}` });
+      const dbItem = invMap.get(sku);
+      if (!dbItem) return res.status(400).json({ error: `SKU ${sku} not found in live Oracle inventory.` });
+      const available = Number(dbItem.qty || 0);
+      if (qty > available) {
+        return res.status(400).json({
+          error: `Insufficient stock for ${sku} (${dbItem.name}). Requested ${qty}, available ${available}.`,
+        });
+      }
+      const tax = getSkuTaxProfile(dbItem);
+      validatedLines.push({
+        sku,
+        name: dbItem.name,
+        category: dbItem.category || "Electronics",
+        qty,
+        unit_price: Number(dbItem.unit_price || 0),
+        discountPct: Number(line.discountPct || 0),
+        hsn: dbItem.hsn_code || tax.hsn,
+        gstRate: dbItem.gst_rate ?? tax.gstRate,
+      });
+    }
+
+    // 2. Compute authoritative Indian state-wise GST invoice on server
+    const calc = calculateGstInvoice({
+      items: validatedLines,
+      storeState: DEFAULT_STORE_CONFIG.storeState,
+      placeOfSupply,
+      billDiscountPct,
+    });
+
+    if (method === "CASH" && cashTendered !== null && Number(cashTendered) < calc.grandTotal) {
+      return res.status(400).json({
+        error: `Cash tendered (₹${Number(cashTendered).toLocaleString("en-IN")}) is less than grand total (₹${calc.grandTotal.toLocaleString("en-IN")}).`,
+      });
+    }
+
+    // 3. Deduct live stock via MCP inventory server & check reorder thresholds
+    const lowStockTriggered = [];
+    for (const line of calc.items) {
+      const updated = await callMcpTool("mcp/inventory.js", "apply_stock_delta", {
+        sku: line.sku,
+        delta: -line.qty,
+      });
+      const qtyAfter = Number(updated?.qty ?? 0);
+      const reorderLevel = Number(updated?.reorder_level ?? invMap.get(line.sku)?.reorder_level ?? 10);
+      if (qtyAfter < reorderLevel) {
+        lowStockTriggered.push({
+          sku: line.sku,
+          name: line.name,
+          qtyAfter,
+          reorderLevel,
+        });
+      }
+    }
+
+    // 4. Record dummy transaction reference & save sale receipt
+    const invoiceNo = generatePosInvoiceNo();
+    const txnRand = crypto.randomBytes(3).toString("hex").toUpperCase();
+    const paymentRef =
+      paymentMeta?.ref ||
+      (method === "CASH" ? `CASH-${txnRand}` : method === "CARD" ? `CARD-AUTH-${txnRand}` : `UPI-UTR-${Date.now().toString().slice(-6)}${txnRand.slice(0, 2)}`);
+
+    const tendered = method === "CASH" ? Number(cashTendered ?? calc.grandTotal) : calc.grandTotal;
+    const changeDue = method === "CASH" ? Math.max(0, Math.round((tendered - calc.grandTotal) * 100) / 100) : 0;
+
+    const sale = {
+      invoiceNo,
+      createdAt: new Date().toISOString(),
+      cashier,
+      customerName: String(customerName || "Walk-in Customer").trim() || "Walk-in Customer",
+      customerPhone: String(customerPhone || "").trim(),
+      customerGstin: String(customerGstin || "").trim().toUpperCase(),
+      paymentMethod: method,
+      paymentRef,
+      cashTendered: tendered,
+      changeDue,
+      paymentMeta,
+      lowStockTriggered,
+      ...calc,
+    };
+
+    const allSales = loadPosSales();
+    allSales.unshift(sale);
+    savePosSales(allSales);
+
+    // 5. Generate real PDF receipt buffer & notify Manager on Slack with attachment + both dashboard links
+    let pdfBuffer = null;
+    try {
+      pdfBuffer = await buildReceiptPdfBuffer(sale);
+    } catch (err) {
+      console.error("[POS_PDF] Generation failed:", err.message);
+    }
+
+    const notifyResults = await sendPosReceiptAlert({ sale, pdfBuffer, lowStockTriggered });
+
+    res.status(201).json({
+      sale,
+      lowStockTriggered,
+      notifyResults,
+      receiptPdfUrl: `/api/pos/sales/${encodeURIComponent(invoiceNo)}/pdf`,
+    });
+  } catch (err) {
+    console.error("[POS_CHECKOUT]", err);
+    res.status(500).json({ error: err.message || "Checkout failed." });
+  }
 });
 
 // --- Manager Interactive AI Report Builder (Read-Only SELECT -> Report + PDF) ---

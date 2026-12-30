@@ -1,4 +1,6 @@
 node_modules/
 .env
+data/
+*.log
 Wallet_*/
 *.zip

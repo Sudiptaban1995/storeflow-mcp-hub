@@ -8,6 +8,10 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="/js/productArt.js"></script>
+  <script src="/js/pos.js"></script>
   <style>
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -48,6 +52,24 @@
       .print-break-avoid {
         break-inside: avoid;
         page-break-inside: avoid;
+      }
+      body.printing-receipt #app-shell,
+      body.printing-receipt #pos-pay-modal,
+      body.printing-receipt #pos-scan-modal,
+      body.printing-receipt #pos-sales-modal {
+        display: none !important;
+      }
+      body.printing-receipt #pos-receipt-modal {
+        position: static !important;
+        background: #fff !important;
+        display: block !important;
+        padding: 0 !important;
+      }
+      body.printing-receipt #pos-receipt-modal > div {
+        box-shadow: none !important;
+        border: 0 !important;
+        max-width: 100% !important;
+        padding: 0 !important;
       }
     }
   </style>
@@ -117,6 +139,8 @@
         <nav class="flex items-center flex-wrap gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
           <button data-tab="hub"
             class="tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">Command Hub</button>
+          <button data-tab="pos"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">POS Billing</button>
           <button data-tab="inventory"
             class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Inventory</button>
           <button data-tab="upload"
@@ -215,6 +239,105 @@
         <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Live Stock vs Reorder</h2>
           <div class="relative h-72 w-full"><canvas id="stock-chart"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: POS BILLING TERMINAL -->
+    <section id="view-pos" class="hidden space-y-4">
+      <!-- POS Top Bar -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-base font-bold text-slate-900">Point of Sale Terminal</h2>
+            <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold">Indian GST Ready</span>
+            <span id="pos-today-stats" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold tabular-nums">0 sales · ₹0</span>
+          </div>
+          <p id="pos-store-meta" class="text-[11px] text-slate-500 mt-0.5">StoreFlow Electronics Hub · GSTIN loading...</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="btn-pos-sound" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">🔊 Sound On</button>
+          <button type="button" id="btn-pos-recent" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">🧾 Recent Receipts</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- LEFT: Scanner + Visual Electronics Catalog -->
+        <div class="lg:col-span-7 space-y-3">
+          <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
+            <div class="flex flex-wrap sm:flex-nowrap gap-2">
+              <div class="relative flex-1 min-w-[180px]">
+                <input id="pos-scan-input" type="text"
+                  placeholder="Scan barcode or type SKU (e.g. SKU-301) &amp; press Enter..."
+                  class="w-full pl-3.5 pr-3 py-2.5 text-sm font-mono bg-indigo-50/40 border border-indigo-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25" />
+              </div>
+              <button type="button" id="btn-pos-camera-scan"
+                class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 transition">📷 Scan QR / Barcode</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="pos-search" type="text" placeholder="Search electronics by name or SKU..."
+                class="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
+            </div>
+            <div id="pos-cat-pills" class="flex flex-wrap gap-1.5 pt-0.5"></div>
+          </div>
+
+          <div id="pos-catalog" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+
+        <!-- RIGHT: Live GST Cart & 3-Option Checkout -->
+        <div class="lg:col-span-5 lg:sticky lg:top-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-slate-900">Current Bill</h3>
+              <button type="button" id="pos-clear-cart" class="text-[11px] font-semibold text-rose-600 hover:text-rose-700">Clear Cart</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="pos-cust-name" type="text" placeholder="Customer name (optional)"
+                class="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg" />
+              <input id="pos-cust-phone" type="tel" inputmode="tel" autocomplete="off" placeholder="10-digit phone (optional)"
+                class="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+              <div>
+                <label class="block text-[9.5px] font-bold uppercase text-slate-400 mb-0.5">Place of Supply (State/UT)</label>
+                <select id="pos-state-select" class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-medium"></select>
+              </div>
+              <div>
+                <label class="block text-[9.5px] font-bold uppercase text-slate-400 mb-0.5">Customer GSTIN (B2B)</label>
+                <input id="pos-cust-gstin" type="text" placeholder="Optional 15-char GSTIN" maxlength="15"
+                  class="w-full px-2.5 py-1.5 text-xs font-mono uppercase bg-white border border-slate-200 rounded-lg" />
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span id="pos-tax-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">INTRA-STATE · CGST + SGST</span>
+              <div class="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span>Discount %</span>
+                <input id="pos-discount-input" type="number" min="0" max="50" step="1" value="0"
+                  class="w-14 px-2 py-0.5 text-xs font-bold tabular-nums bg-white border border-slate-200 rounded-lg text-right" />
+              </div>
+            </div>
+          </div>
+
+          <div id="pos-cart-items" class="px-4 max-h-[300px] overflow-y-auto divide-y divide-slate-100"></div>
+
+          <div class="p-4 border-t border-slate-200 bg-slate-50/50 space-y-3">
+            <div id="pos-totals" class="space-y-1.5"></div>
+            <div class="grid grid-cols-3 gap-2 pt-1">
+              <button type="button" id="btn-pay-cash" disabled
+                class="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition flex flex-col items-center gap-0.5">
+                <span class="text-base leading-none">💵</span><span>Cash</span>
+              </button>
+              <button type="button" id="btn-pay-card" disabled
+                class="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition flex flex-col items-center gap-0.5">
+                <span class="text-base leading-none">💳</span><span>Card</span>
+              </button>
+              <button type="button" id="btn-pay-upi" disabled
+                class="py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition flex flex-col items-center gap-0.5">
+                <span class="text-base leading-none">📱</span><span>UPI</span>
+              </button>
+            </div>
+            <p class="text-[10px] text-slate-400 text-center">Completing sale deducts live Oracle stock, prints GST receipt &amp; sends PDF to Manager on Slack.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -540,6 +663,62 @@
     </section>
   </div>
 
+  <!-- POS CAMERA SCANNER MODAL -->
+  <div id="pos-scan-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold">Scan Product Barcode / QR</h3>
+        <button type="button" id="btn-pos-scan-close" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold">Close</button>
+      </div>
+      <div id="pos-qr-reader" class="rounded-xl overflow-hidden bg-slate-900 min-h-[220px]"></div>
+      <p id="pos-scan-status" class="text-xs text-slate-500 text-center">Initializing camera…</p>
+    </div>
+  </div>
+
+  <!-- POS PAYMENT MODAL (Cash / Card / UPI) -->
+  <div id="pos-pay-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 id="pos-pay-title" class="text-lg font-bold text-slate-900">Payment</h3>
+          <p class="text-xs text-slate-500">Demo transaction — deducts real Oracle stock &amp; prints receipt</p>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] font-bold uppercase text-slate-400">Amount Due</div>
+          <div id="pos-pay-amount" class="text-xl font-extrabold tabular-nums text-slate-900">₹0</div>
+        </div>
+      </div>
+      <div id="pos-pay-body"></div>
+      <div class="flex gap-2 pt-2 border-t border-slate-100">
+        <button type="button" id="pos-pay-cancel" class="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+        <button type="button" id="pos-pay-confirm" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition">Confirm Payment</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POS PRINTABLE RECEIPT MODAL -->
+  <div id="pos-receipt-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-start justify-center p-4 py-6 overflow-y-auto">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5 space-y-4">
+      <div id="pos-receipt-content"></div>
+      <div class="no-print grid grid-cols-3 gap-2">
+        <button type="button" id="btn-pos-receipt-print" class="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">🖨 Print</button>
+        <a id="pos-receipt-pdf-link" href="#" class="py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold text-center">⬇ PDF</a>
+        <button type="button" id="btn-pos-receipt-new" class="py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold">New Sale</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POS RECENT SALES MODAL -->
+  <div id="pos-sales-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Recent POS Sales &amp; Receipts</h3>
+        <button type="button" id="btn-pos-sales-close" class="px-3 py-1 rounded-lg bg-slate-100 text-xs font-semibold">Close</button>
+      </div>
+      <div id="pos-sales-list" class="space-y-2 overflow-y-auto pr-1"></div>
+    </div>
+  </div>
+
   <!-- CREATE / EDIT SKU MODAL -->
   <div id="sku-modal" class="fixed inset-0 z-50 hidden bg-slate-900/40 flex items-center justify-center p-4">
     <form id="sku-form" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-3">
@@ -718,16 +897,21 @@
       document.getElementById("report-empty").classList.remove("hidden");
       document.getElementById("report-idea-input").value = "";
       document.getElementById("rpt-manager-notes").value = "";
+      if (typeof window.resetPosState === "function") window.resetPosState();
       renderChatThread(false);
     }
 
     function enterApp(user) {
       currentUser = user;
+      window.currentUser = user;
       resetDashboardState();
       document.getElementById("role-pill").textContent = `${currentUser.name} (${currentUser.role})`;
       document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
-      // Always switch directly to Command Hub home page BEFORE revealing app shell
-      switchTab("hub");
+      // Honor deep-link ?tab=... (from Slack links) when valid, otherwise always land on Command Hub
+      const reqTab = new URLSearchParams(window.location.search).get("tab");
+      const allowedTabs = ["hub", "pos", "inventory", "upload", "tracker", "approvals", "reports", "users"];
+      const initialTab = reqTab && allowedTabs.includes(reqTab) ? reqTab : "hub";
+      switchTab(initialTab);
       document.getElementById("login-screen").classList.add("hidden");
       document.getElementById("app-shell").classList.remove("hidden");
       loadReportHistory();
@@ -735,7 +919,7 @@
 
     function switchTab(id) {
       if ((id === "approvals" || id === "users" || id === "reports") && !isManager()) id = "hub";
-      ["hub", "inventory", "upload", "tracker", "approvals", "reports", "users"].forEach(t => {
+      ["hub", "pos", "inventory", "upload", "tracker", "approvals", "reports", "users"].forEach(t => {
         const el = document.getElementById(`view-${t}`);
         if (el) el.classList.toggle("hidden", t !== id);
       });
@@ -745,6 +929,7 @@
         b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold transition ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
       });
       if (id === "hub") renderChart();
+      if (id === "pos" && typeof window.initPosTerminal === "function") window.initPosTerminal();
       if (id === "users") loadUsers();
       if (id === "reports" && currentReport) renderReportChart();
     }
@@ -853,10 +1038,17 @@
     function renderInventory() {
       const rows = getFilteredInventory();
       document.getElementById("inv-match-count").textContent = `${rows.length} of ${inventory.length} SKUs`;
-      document.getElementById("inv-tbody").innerHTML = rows.length ? rows.map(i => `
+      document.getElementById("inv-tbody").innerHTML = rows.length ? rows.map(i => {
+        const imgSrc = window.getProductImageSrc ? window.getProductImageSrc(i) : "";
+        return `
         <tr class="hover:bg-slate-50">
-          <td class="px-4 py-3 font-mono text-xs font-bold">${escapeHtml(i.sku)}</td>
-          <td class="px-4 py-3 font-medium">${escapeHtml(i.name)}</td>
+          <td class="px-4 py-2.5 font-mono text-xs font-bold">${escapeHtml(i.sku)}</td>
+          <td class="px-4 py-2.5 font-medium">
+            <div class="flex items-center gap-2.5">
+              ${imgSrc ? `<img src="${imgSrc}" alt="${escapeHtml(i.name)}" class="w-9 h-9 rounded-lg border border-slate-100 shrink-0" />` : ""}
+              <span>${escapeHtml(i.name)}</span>
+            </div>
+          </td>
           <td class="px-4 py-3 text-xs text-slate-500">${escapeHtml(i.category || "")}</td>
           <td class="px-4 py-3 text-right font-bold tabular-nums ${Number(i.qty) === 0 ? "text-rose-600" : Number(i.qty) < 10 ? "text-amber-600" : ""}">${i.qty}</td>
           <td class="px-4 py-3 text-right tabular-nums text-slate-500">${i.reorder_level}</td>
@@ -867,7 +1059,8 @@
             <button type="button" data-inv-act="edit" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100">Edit</button>
             <button type="button" data-inv-act="delete" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button>
           </td>
-        </tr>`).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-slate-400">No SKUs match the current filters.</td></tr>`;
+        </tr>`;
+      }).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-slate-400">No SKUs match the current filters.</td></tr>`;
     }
 
     function openSkuModal(mode, skuCode = "") {
@@ -2053,6 +2246,11 @@
       reportChartType = btn.dataset.chartType;
       renderReportChart();
     });
+
+    // Expose helpers for POS module
+    window.toast = toast;
+    window.refreshData = refreshData;
+    if (typeof window.bindPosEvents === "function") window.bindPosEvents();
 
     // Restore logged-in session across page refresh
     (async function restoreSession() {

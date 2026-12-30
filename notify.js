@@ -108,3 +108,104 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
   console.log("[NOTIFY]", results, "\n" + textMsg);
   return results;
 }
+
+export async function sendPosReceiptAlert({ sale, pdfBuffer, lowStockTriggered = [] }) {
+  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const managerUrl = `${base}/?tab=approvals`;
+  const storeUrl = `${base}/?tab=pos`;
+  const receiptPdfUrl = `${base}/api/pos/sales/${encodeURIComponent(sale.invoiceNo)}/pdf`;
+  const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
+  const taxSummary =
+    sale.taxMode === "INTRA_STATE"
+      ? `CGST ₹${fmt(sale.cgstTotal)} + SGST ₹${fmt(sale.sgstTotal)}`
+      : `IGST ₹${fmt(sale.igstTotal)}`;
+
+  const itemLines = (sale.items || [])
+    .slice(0, 8)
+    .map((it) => `• ${it.sku} × ${it.qty} — ₹${fmt(it.lineTotal)}`)
+    .join("\n");
+
+  const lowLine = lowStockTriggered.length
+    ? `\n⚠️ *Low Stock Triggered:* ${lowStockTriggered.map((x) => `${x.sku} (${x.qtyAfter} left)`).join(", ")}`
+    : "";
+
+  const slackMsg =
+    `🧾 *New POS Sale — ${escapeSlackText(sale.invoiceNo)}*\n` +
+    `Customer: *${escapeSlackText(sale.customerName || "Walk-in Customer")}* (${escapeSlackText(sale.placeOfSupply)})\n` +
+    `Total: *₹${fmt(sale.grandTotal)}*  |  ${taxSummary}\n` +
+    `Payment: *${escapeSlackText(sale.paymentMethod)}* (\`${escapeSlackText(sale.paymentRef)}\`)\n` +
+    `Cashier: ${escapeSlackText(sale.cashier || "Store User")}\n` +
+    `${itemLines}${lowLine}\n\n` +
+    `🔗 <${managerUrl}|Open Manager Dashboard>  •  <${storeUrl}|Open Store POS Dashboard>  •  <${receiptPdfUrl}|Download PDF Receipt>`;
+
+  const results = { slack: "skipped", mode: "none" };
+
+  // 1. Preferred: Native Slack PDF file attachment using Bot Token + Channel ID (3-step upload API)
+  if (process.env.SLACK_BOT_TOKEN && process.env.SLACK_CHANNEL_ID && pdfBuffer) {
+    try {
+      const filename = `${sale.invoiceNo}_receipt.pdf`;
+      const metaRes = await fetch(
+        `https://slack.com/api/files.getUploadURLExternal?filename=${encodeURIComponent(filename)}&length=${pdfBuffer.length}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const meta = await metaRes.json();
+      if (!meta.ok) throw new Error(`getUploadURLExternal: ${meta.error}`);
+
+      const uploadRes = await fetch(meta.upload_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: pdfBuffer,
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!uploadRes.ok) throw new Error(`PDF upload failed: ${uploadRes.status}`);
+
+      const completeRes = await fetch("https://slack.com/api/files.completeUploadExternal", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          files: [{ id: meta.file_id, title: `GST Receipt ${sale.invoiceNo}` }],
+          channel_id: process.env.SLACK_CHANNEL_ID,
+          initial_comment: slackMsg,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const complete = await completeRes.json();
+      if (!complete.ok) throw new Error(`completeUploadExternal: ${complete.error}`);
+
+      results.slack = "sent_with_pdf";
+      results.mode = "bot_file_upload";
+      console.log("[POS_NOTIFY]", results, sale.invoiceNo);
+      return results;
+    } catch (err) {
+      console.warn("[POS_NOTIFY] Bot file upload failed, falling back to webhook:", err.message);
+      results.slackUploadError = err.message;
+    }
+  }
+
+  // 2. Fallback: Slack Incoming Webhook with clickable PDF receipt + both dashboard links
+  if (process.env.SLACK_WEBHOOK_URL) {
+    try {
+      const r = await fetch(process.env.SLACK_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: slackMsg }),
+        signal: AbortSignal.timeout(8000),
+      });
+      results.slack = r.ok ? "sent_with_links" : `error: ${r.status}`;
+      results.mode = "webhook_links";
+    } catch (e) {
+      results.slack = `error: ${e.message}`;
+    }
+  }
+
+  console.log("[POS_NOTIFY]", results, sale.invoiceNo);
+  return results;
+}
