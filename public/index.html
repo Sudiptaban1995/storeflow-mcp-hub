@@ -12,6 +12,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="/js/productArt.js"></script>
   <script src="/js/pos.js"></script>
+  <script src="/js/ops.js"></script>
   <style>
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -143,6 +144,8 @@
             class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">POS Billing</button>
           <button data-tab="inventory"
             class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Inventory</button>
+          <button data-tab="invoices"
+            class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Invoices</button>
           <button data-tab="upload"
             class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Upload
             Invoice</button>
@@ -157,6 +160,10 @@
           <button id="nav-users" data-tab="users"
             class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Users</button>
         </nav>
+        <button type="button" id="btn-notif-bell" title="Notifications"
+          class="relative px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-sm hover:bg-slate-100 transition">
+          🔔<span id="notif-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
         <button id="logout-btn"
           class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">Logout</button>
       </div>
@@ -231,8 +238,12 @@
             </div>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Low Stock Watchlist (&lt; 10
-              Units)</h2>
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Low Stock Watchlist (&lt; 10
+                Units)</h2>
+              <button type="button" id="btn-open-po-watchlist"
+                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition">Draft PO</button>
+            </div>
             <div id="low-stock-panel" class="space-y-2 text-sm text-slate-500">Loading live stock...</div>
           </div>
         </div>
@@ -355,8 +366,11 @@
             Excel Template</a>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <input id="excel-file" type="file" accept=".xlsx,.xls,.csv"
-            class="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:text-xs file:font-semibold hover:file:bg-slate-200" />
+          <div id="excel-dropzone" class="cursor-pointer px-3 py-1.5 rounded-xl border-2 border-dashed border-slate-300 hover:border-indigo-400 bg-slate-50/60 transition flex items-center gap-2">
+            <input id="excel-file" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+            <span class="text-xs">📄</span>
+            <span id="excel-drop-label" data-default="Drop .xlsx / .csv or click" class="text-[11px] font-medium text-slate-600">Drop .xlsx / .csv or click</span>
+          </div>
           <button id="excel-parse-btn" type="button"
             class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-60">Preview
             Mass Upload</button>
@@ -401,14 +415,69 @@
       </div>
     </section>
 
+    <!-- TAB: INVOICES & PAYMENTS (#3) + PURCHASE ORDERS (#1) -->
+    <section id="view-invoices" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold">Vendor Invoices, Payments &amp; Purchase Orders</h2>
+          <p class="text-xs text-slate-500">Track overdue vendor bills, mark paid via approval, and draft replenishment PO PDFs.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-inv-remind" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">⏰ Send Due Reminder</button>
+          <button type="button" id="btn-open-po" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">+ Draft Purchase Order</button>
+        </div>
+      </div>
+
+      <div id="inv-tab-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2">
+          <input id="inv-tab-search" type="text" placeholder="Search invoice no. or vendor..."
+            class="flex-1 min-w-[180px] max-w-xs px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+          <div class="flex items-center gap-1">
+            <button type="button" data-invtab-filter="ALL" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 text-white">All</button>
+            <button type="button" data-invtab-filter="OVERDUE" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-rose-50">Overdue</button>
+            <button type="button" data-invtab-filter="PENDING" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-amber-50">Pending</button>
+            <button type="button" data-invtab-filter="PAID" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-emerald-50">Paid</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+              <tr>
+                <th class="px-4 py-3">Invoice No</th>
+                <th class="px-4 py-3">Vendor</th>
+                <th class="px-4 py-3 text-right">Amount</th>
+                <th class="px-4 py-3">Due Date</th>
+                <th class="px-4 py-3">Status</th>
+                <th class="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="invoices-tab-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Purchase Orders (Auto-Reorder)</h3>
+        </div>
+        <div id="po-history-list" class="space-y-2"></div>
+      </div>
+    </section>
+
     <!-- TAB: UPLOAD INVOICE -->
     <section id="view-upload" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
         <h2 class="text-base font-bold">Upload Vendor Invoice PDF or Image</h2>
-        <input id="invoice-file" type="file" accept=".pdf,.png,.jpg,.jpeg"
-          class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-900 file:text-white file:text-xs file:font-semibold hover:file:bg-slate-800" />
+        <div id="invoice-dropzone" class="cursor-pointer rounded-2xl border-2 border-dashed border-slate-300 hover:border-indigo-400 bg-slate-50/70 p-8 text-center space-y-2 transition">
+          <input id="invoice-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="hidden" />
+          <div class="text-3xl">📎</div>
+          <div id="invoice-drop-label" data-default="Drop invoice PDF/PNG/JPG here or click to browse" class="text-xs font-semibold text-slate-700">Drop invoice PDF/PNG/JPG here or click to browse</div>
+          <div class="text-[11px] text-slate-400">Max 10 MB · Parsed automatically by Gemini Vision</div>
+        </div>
         <button id="parse-btn" type="button"
-          class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60">Extract with
+          class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60">Extract with
           Gemini Vision</button>
         <p class="text-xs text-slate-500">Existing SKUs update live stock; any <strong>new SKU</strong> not in Oracle DB
           will be auto-created on approval.</p>
@@ -663,6 +732,77 @@
     </section>
   </div>
 
+  <!-- NOTIFICATION BELL SLIDE-OVER DRAWER (#8) -->
+  <div id="notif-drawer" class="fixed inset-0 z-50 hidden bg-slate-900/40 flex justify-end">
+    <div class="bg-white w-full max-w-sm h-full shadow-2xl border-l border-slate-200 flex flex-col">
+      <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">Notifications</h3>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-notif-read-all" class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-700">Mark all read</button>
+          <button type="button" id="btn-notif-close" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold">Close</button>
+        </div>
+      </div>
+      <div id="notif-list" class="p-4 space-y-2 overflow-y-auto flex-1"></div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER SKU DETAIL DRAWER (UI #4) -->
+  <div id="sku-drawer" class="fixed inset-0 z-50 hidden bg-slate-900/40 flex justify-end">
+    <div class="bg-white w-full max-w-md h-full shadow-2xl border-l border-slate-200 flex flex-col">
+      <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">SKU Details</h3>
+        <button type="button" id="btn-sku-drawer-close" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold">Close</button>
+      </div>
+      <div id="sku-drawer-body" class="p-5 space-y-4 overflow-y-auto flex-1"></div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER APPROVAL REVIEW DRAWER (UI #4 + #8) -->
+  <div id="apr-drawer" class="fixed inset-0 z-50 hidden bg-slate-900/40 flex justify-end">
+    <div class="bg-white w-full max-w-md h-full shadow-2xl border-l border-slate-200 flex flex-col">
+      <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">Review Approval Request</h3>
+        <button type="button" id="btn-apr-drawer-close" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold">Close</button>
+      </div>
+      <div id="apr-drawer-body" class="p-5 space-y-4 overflow-y-auto flex-1"></div>
+    </div>
+  </div>
+
+  <!-- DRAFT PURCHASE ORDER MODAL (#1) -->
+  <div id="po-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-start justify-center p-4 py-8 overflow-y-auto">
+    <form id="po-form" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4">
+      <div>
+        <h3 class="text-lg font-bold text-slate-900">Draft Vendor Purchase Order</h3>
+        <p class="text-xs text-slate-500">Generates a branded PO PDF, queues Manager approval, and alerts Slack.</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Vendor / Supplier</label>
+          <input id="po-vendor" required value="Apex Electronics India" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Vendor Email (optional)</label>
+          <input id="po-vendor-email" type="email" placeholder="orders@vendor.com" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50" />
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="text-xs font-bold uppercase text-slate-400">Line Items</div>
+        <div id="po-draft-rows" class="space-y-2 max-h-60 overflow-y-auto"></div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Notes / Delivery Terms</label>
+        <input id="po-notes" placeholder="Urgent replenishment — dispatch within 48 hrs" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50" />
+      </div>
+      <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+        <div><span class="text-xs text-slate-500">Estimated Total: </span><span id="po-draft-total" class="text-base font-extrabold tabular-nums text-slate-900">₹0</span></div>
+        <div class="flex gap-2">
+          <button type="button" id="btn-po-cancel" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Cancel</button>
+          <button type="submit" id="po-submit-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold">Generate PO PDF &amp; Queue Approval</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <!-- POS CAMERA SCANNER MODAL -->
   <div id="pos-scan-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-3">
@@ -909,17 +1049,18 @@
       document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
       // Honor deep-link ?tab=... (from Slack links) when valid, otherwise always land on Command Hub
       const reqTab = new URLSearchParams(window.location.search).get("tab");
-      const allowedTabs = ["hub", "pos", "inventory", "upload", "tracker", "approvals", "reports", "users"];
+      const allowedTabs = ["hub", "pos", "inventory", "invoices", "upload", "tracker", "approvals", "reports", "users"];
       const initialTab = reqTab && allowedTabs.includes(reqTab) ? reqTab : "hub";
       switchTab(initialTab);
       document.getElementById("login-screen").classList.add("hidden");
       document.getElementById("app-shell").classList.remove("hidden");
       loadReportHistory();
+      if (typeof window.refreshNotifications === "function") window.refreshNotifications();
     }
 
     function switchTab(id) {
       if ((id === "approvals" || id === "users" || id === "reports") && !isManager()) id = "hub";
-      ["hub", "pos", "inventory", "upload", "tracker", "approvals", "reports", "users"].forEach(t => {
+      ["hub", "pos", "inventory", "invoices", "upload", "tracker", "approvals", "reports", "users"].forEach(t => {
         const el = document.getElementById(`view-${t}`);
         if (el) el.classList.toggle("hidden", t !== id);
       });
@@ -930,6 +1071,7 @@
       });
       if (id === "hub") renderChart();
       if (id === "pos" && typeof window.initPosTerminal === "function") window.initPosTerminal();
+      if (id === "invoices" && typeof window.loadInvoicesTab === "function") window.loadInvoicesTab();
       if (id === "users") loadUsers();
       if (id === "reports" && currentReport) renderReportChart();
     }
@@ -937,14 +1079,18 @@
     async function refreshData() {
       const syncEl = document.getElementById("sync-status");
       try {
+        const reqUrl = isManager()
+          ? "/api/requests"
+          : `/api/requests?mine=true&by=${encodeURIComponent(currentUser?.name || "")}`;
         const [invRes, reqRes] = await Promise.all([
           fetch("/api/inventory", { cache: "no-store" }).then(r => r.json()),
-          fetch("/api/requests", { cache: "no-store" }).then(r => r.json()),
+          fetch(reqUrl, { cache: "no-store" }).then(r => r.json()),
         ]);
         if (invRes.error) throw new Error(invRes.error);
         if (reqRes.error) throw new Error(reqRes.error);
         inventory = Array.isArray(invRes.items) ? invRes.items : [];
         requests = (Array.isArray(reqRes.items) ? reqRes.items : []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        if (typeof window.refreshNotifications === "function") window.refreshNotifications();
         syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Synced ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
         renderKPIs();
         populateCategoryFilter();
@@ -1041,8 +1187,8 @@
       document.getElementById("inv-tbody").innerHTML = rows.length ? rows.map(i => {
         const imgSrc = window.getProductImageSrc ? window.getProductImageSrc(i) : "";
         return `
-        <tr class="hover:bg-slate-50">
-          <td class="px-4 py-2.5 font-mono text-xs font-bold">${escapeHtml(i.sku)}</td>
+        <tr data-open-sku="${escapeHtml(i.sku)}" class="hover:bg-indigo-50/40 cursor-pointer transition">
+          <td class="px-4 py-2.5 font-mono text-xs font-bold text-indigo-700">${escapeHtml(i.sku)}</td>
           <td class="px-4 py-2.5 font-medium">
             <div class="flex items-center gap-2.5">
               ${imgSrc ? `<img src="${imgSrc}" alt="${escapeHtml(i.name)}" class="w-9 h-9 rounded-lg border border-slate-100 shrink-0" />` : ""}
@@ -1189,6 +1335,7 @@
                 <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${isApproved ? "bg-emerald-50 text-emerald-700" : isRejected ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}">${escapeHtml(stName)}</span>
                 <h3 class="text-sm font-bold mt-1">${escapeHtml(r.title)}</h3>
                 <p class="text-xs text-slate-500">By ${escapeHtml(r.requested_by || "Associate")} &middot; ${fmtINR(r.amount)}</p>
+                ${isRejected && r.rejection_reason ? `<div class="mt-1.5 inline-block px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700"><strong>Reason:</strong> ${escapeHtml(r.rejection_reason)}</div>` : ""}
               </div>
             </div>
             <div class="flex items-start overflow-x-auto pb-1">
@@ -1218,6 +1365,7 @@
               <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${escapeHtml(r.target_server)}</p>
             </div>
             <div class="flex gap-2 shrink-0">
+              <button type="button" data-apr-review="${escapeHtml(r.token)}" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold">Review</button>
               <button type="button" data-apr-act="approve" data-token="${escapeHtml(r.token)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
               <button type="button" data-apr-act="reject" data-token="${escapeHtml(r.token)}" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
             </div>
@@ -1227,11 +1375,16 @@
       }).join("") : `<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-400">No pending approvals.</div>`;
     }
 
-    async function decide(token, action) {
+    async function decide(token, action, reason = "") {
       const card = document.getElementById(`apr-card-${token}`);
       if (card) card.querySelectorAll("button").forEach(b => (b.disabled = true));
       try {
-        const r = await fetch(`/api/approvals/${encodeURIComponent(token)}/${action}`, { method: "POST", cache: "no-store" });
+        const r = await fetch(`/api/approvals/${encodeURIComponent(token)}/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ reason, decidedBy: currentUser?.name || "Manager" }),
+        });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) {
           toast(data.message || data.error || "Update failed.", true);
@@ -1925,16 +2078,25 @@
 
     document.getElementById("inv-tbody").addEventListener("click", e => {
       const btn = e.target.closest("[data-inv-act]");
-      if (!btn) return;
-      const { invAct, sku } = btn.dataset;
-      if (invAct === "plus") createStockReq(sku, 15);
-      else if (invAct === "minus") createStockReq(sku, -2);
-      else if (invAct === "edit") openSkuModal("UPDATE", sku);
-      else if (invAct === "delete") requestDeleteSku(sku);
+      if (btn) {
+        const { invAct, sku } = btn.dataset;
+        if (invAct === "plus") createStockReq(sku, 15);
+        else if (invAct === "minus") createStockReq(sku, -2);
+        else if (invAct === "edit") openSkuModal("UPDATE", sku);
+        else if (invAct === "delete") requestDeleteSku(sku);
+        return;
+      }
+      const tr = e.target.closest("[data-open-sku]");
+      if (tr && typeof window.openSkuDrawer === "function") window.openSkuDrawer(tr.dataset.openSku);
     });
 
     // Approvals delegated actions
     document.getElementById("approvals-list").addEventListener("click", e => {
+      const rev = e.target.closest("[data-apr-review]");
+      if (rev && typeof window.openApprovalDrawer === "function") {
+        window.openApprovalDrawer(rev.dataset.aprReview);
+        return;
+      }
       const btn = e.target.closest("[data-apr-act]");
       if (!btn) return;
       decide(btn.dataset.token, btn.dataset.aprAct);
@@ -2247,10 +2409,18 @@
       renderReportChart();
     });
 
-    // Expose helpers for POS module
+    // Expose helpers for POS & Ops modules
     window.toast = toast;
     window.refreshData = refreshData;
+    window.switchTab = switchTab;
+    window.decide = decide;
+    window.createStockReq = createStockReq;
+    window.openSkuModal = openSkuModal;
+    window.requestDeleteSku = requestDeleteSku;
+    window.getInventoryList = () => inventory;
+    window.getRequestsList = () => requests;
     if (typeof window.bindPosEvents === "function") window.bindPosEvents();
+    if (typeof window.bindOpsEvents === "function") window.bindOpsEvents();
 
     // Restore logged-in session across page refresh
     (async function restoreSession() {

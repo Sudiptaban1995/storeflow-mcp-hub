@@ -8,9 +8,10 @@ import * as XLSX from "xlsx";
 import "dotenv/config";
 import { ordsRequest } from "./db.js";
 import { callMcpTool, generateStatement, extractInvoiceFromFile, generateInteractiveReport } from "./orchestrator.js";
-import { sendApprovalAlerts, sendPosReceiptAlert } from "./notify.js";
+import { sendApprovalAlerts, sendPosReceiptAlert, sendPoAlert, sendInvoiceReminderAlert } from "./notify.js";
 import { INDIAN_STATES, DEFAULT_STORE_CONFIG, calculateGstInvoice, getSkuTaxProfile } from "./utils/gst.js";
 import { buildReceiptPdfBuffer } from "./utils/pdfReceipt.js";
+import { buildPurchaseOrderPdfBuffer } from "./utils/pdfPo.js";
 import {
   authenticateUser,
   recordLoginForRole,
@@ -87,11 +88,71 @@ function summarizeActions(actions = [], changes = []) {
   return lines.join("\n");
 }
 
-async function queueApprovalRequest({ requestedBy, title, actions = [], changes = [], amount = 0, invoice = null }) {
+function readJsonFile(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonFile(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
+}
+
+const NOTIFICATIONS_FILE = path.resolve(process.cwd(), "data", "notifications.json");
+const POS_FILE = path.resolve(process.cwd(), "data", "purchase_orders.json");
+const APPROVAL_NOTES_FILE = path.resolve(process.cwd(), "data", "approval_notes.json");
+
+function pushNotification({ targetRole = "all", targetEmail = null, type = "INFO", title, message, linkTab = "hub" }) {
+  const list = readJsonFile(NOTIFICATIONS_FILE, []);
+  const entry = {
+    id: `NTF-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+    targetRole,
+    targetEmail,
+    type,
+    title,
+    message,
+    linkTab,
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  };
+  list.unshift(entry);
+  writeJsonFile(NOTIFICATIONS_FILE, list.slice(0, 120));
+  return entry;
+}
+
+function getApprovalNotes() {
+  return readJsonFile(APPROVAL_NOTES_FILE, {});
+}
+
+function setApprovalNote(token, note) {
+  const map = getApprovalNotes();
+  map[token] = { ...(map[token] || {}), ...note };
+  writeJsonFile(APPROVAL_NOTES_FILE, map);
+}
+
+async function queueApprovalRequest({ requestedBy, title, actions = [], changes = [], amount = 0, invoice = null, markInvoicePaid = null, poNo = null }) {
   const token = `tok_${crypto.randomBytes(6).toString("hex")}`;
-  const payload = { actions, changes, invoice };
-  const targetServer = invoice ? "mcp/invoices.js + mcp/inventory.js" : "mcp/inventory.js";
-  const targetTool = actions.length ? "bulk_crud" : invoice ? "post_invoice_and_stock" : "apply_stock_delta";
+  const payload = { actions, changes, invoice, markInvoicePaid, poNo };
+  const targetServer = markInvoicePaid
+    ? "mcp/invoices.js"
+    : poNo
+      ? "purchase-orders"
+      : invoice
+        ? "mcp/invoices.js + mcp/inventory.js"
+        : "mcp/inventory.js";
+  const targetTool = markInvoicePaid
+    ? "mark_invoice_paid"
+    : poNo
+      ? "approve_purchase_order"
+      : actions.length
+        ? "bulk_crud"
+        : invoice
+          ? "post_invoice_and_stock"
+          : "apply_stock_delta";
 
   const created = await callMcpTool("mcp/approvals.js", "create_approval", {
     token,
@@ -103,13 +164,26 @@ async function queueApprovalRequest({ requestedBy, title, actions = [], changes 
     amount: Number(amount || 0),
   });
 
-  const summary = summarizeActions(actions, changes) || title;
+  const summary = markInvoicePaid
+    ? `Mark Invoice ${markInvoicePaid.invoiceNo} (${markInvoicePaid.vendor}) as PAID`
+    : poNo
+      ? `Approve Purchase Order ${poNo}`
+      : summarizeActions(actions, changes) || title;
+
   const notifyResults = await sendApprovalAlerts({
     id: created?.id ? `APR-${created.id}` : token,
     token,
     title,
     summary,
     amount: Number(amount || 0),
+  });
+
+  pushNotification({
+    targetRole: "manager",
+    type: "APPROVAL_PENDING",
+    title: `New Approval: ${created?.id ? `APR-${created.id}` : title}`,
+    message: `${requestedBy || "Store User"} submitted "${title}" (₹${Number(amount || 0).toLocaleString("en-IN")})`,
+    linkTab: "approvals",
   });
 
   return { created, token, notifyResults, summary };
@@ -376,6 +450,23 @@ app.post("/api/pos/checkout", async (req, res) => {
 
     const notifyResults = await sendPosReceiptAlert({ sale, pdfBuffer, lowStockTriggered });
 
+    pushNotification({
+      targetRole: "manager",
+      type: "POS_SALE",
+      title: `POS Sale ${sale.invoiceNo} — ₹${calc.grandTotal.toLocaleString("en-IN")}`,
+      message: `${sale.customerName} (${method}) · ${calc.items.length} line item(s) · ${calc.placeOfSupply}`,
+      linkTab: "pos",
+    });
+    if (lowStockTriggered.length) {
+      pushNotification({
+        targetRole: "manager",
+        type: "LOW_STOCK",
+        title: `Low Stock After ${sale.invoiceNo}`,
+        message: lowStockTriggered.map((x) => `${x.sku} (${x.qtyAfter} left)`).join(", "),
+        linkTab: "inventory",
+      });
+    }
+
     res.status(201).json({
       sale,
       lowStockTriggered,
@@ -554,11 +645,160 @@ app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
   }
 });
 
+// --- Notifications Center (#8) ---
+app.get("/api/notifications", (req, res) => {
+  const role = String(req.query.role || "all").toLowerCase();
+  const list = readJsonFile(NOTIFICATIONS_FILE, []).filter((n) => {
+    if (role === "manager") return true;
+    return n.targetRole === "all" || n.targetRole === role;
+  });
+  res.json({ items: list, unreadCount: list.filter((n) => !n.isRead).length });
+});
+
+app.post("/api/notifications/read-all", (_req, res) => {
+  const list = readJsonFile(NOTIFICATIONS_FILE, []).map((n) => ({ ...n, isRead: true }));
+  writeJsonFile(NOTIFICATIONS_FILE, list);
+  res.json({ ok: true });
+});
+
+// --- Invoices & Payments Tab (#3) ---
+app.get("/api/invoices", async (_req, res) => {
+  try {
+    const items = await callMcpTool("mcp/invoices.js", "get_invoice_summary");
+    res.json({ items: Array.isArray(items) ? items : [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/invoices/:id/mark-paid", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const { invoiceNo, vendor, amount, requestedBy = "Manager", paymentRef = "" } = req.body ?? {};
+    if (!id) return res.status(400).json({ error: "Valid invoice id required" });
+    const queued = await queueApprovalRequest({
+      requestedBy,
+      title: `Mark Invoice ${invoiceNo || `#${id}`} Paid (${vendor || "Vendor"})`,
+      amount: Number(amount || 0),
+      markInvoicePaid: { id, invoiceNo: invoiceNo || `#${id}`, vendor: vendor || "Vendor", paymentRef },
+    });
+    res.json(queued);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/invoices/remind", async (_req, res) => {
+  try {
+    const items = await callMcpTool("mcp/invoices.js", "get_invoice_summary");
+    const unpaid = (Array.isArray(items) ? items : []).filter((i) => String(i.status || "").toUpperCase() !== "PAID");
+    if (!unpaid.length) return res.json({ message: "All invoices are already PAID!", count: 0 });
+    const result = await sendInvoiceReminderAlert({ invoices: unpaid });
+    res.json({ count: unpaid.length, result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- Auto-Reorder Purchase Orders (#1) ---
+app.get("/api/purchase-orders", (_req, res) => {
+  res.json({ items: readJsonFile(POS_FILE, []) });
+});
+
+app.get("/api/purchase-orders/:poNo/pdf", async (req, res) => {
+  try {
+    const po = readJsonFile(POS_FILE, []).find((p) => p.poNo === req.params.poNo);
+    if (!po) return res.status(404).send("Purchase order not found");
+    const pdfBuffer = await buildPurchaseOrderPdfBuffer(po);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${po.poNo}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/purchase-orders", async (req, res) => {
+  try {
+    const {
+      vendor = "Preferred Electronics Distributor",
+      vendorEmail = "",
+      notes = "",
+      items = [],
+      createdBy = "Store Manager",
+    } = req.body ?? {};
+
+    if (!Array.isArray(items) || !items.length) {
+      return res.status(400).json({ error: "Select at least one SKU to include in the PO." });
+    }
+
+    const cleanItems = items
+      .map((i) => ({
+        sku: String(i.sku || "").trim().toUpperCase(),
+        name: String(i.name || i.sku || "").trim(),
+        qty: Math.max(1, Math.floor(Number(i.qty || 1))),
+        unitCost: Math.max(0, Number(i.unitCost ?? i.unit_price ?? 0)),
+      }))
+      .filter((i) => i.sku);
+
+    const totalAmount = cleanItems.reduce((s, i) => s + i.qty * i.unitCost, 0);
+    const datePart = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).replaceAll("-", "");
+    const poNo = `PO-${datePart}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+
+    const po = {
+      poNo,
+      vendor: String(vendor).trim() || "Preferred Electronics Distributor",
+      vendorEmail: String(vendorEmail).trim(),
+      notes: String(notes).trim(),
+      items: cleanItems,
+      totalAmount: Math.round(totalAmount * 100) / 100,
+      status: "PENDING",
+      createdBy,
+      createdAt: new Date().toISOString(),
+    };
+
+    const list = readJsonFile(POS_FILE, []);
+    list.unshift(po);
+    writeJsonFile(POS_FILE, list.slice(0, 150));
+
+    const queued = await queueApprovalRequest({
+      requestedBy: createdBy,
+      title: `Purchase Order ${poNo} (${po.vendor}, ${cleanItems.length} SKU${cleanItems.length === 1 ? "" : "s"})`,
+      amount: po.totalAmount,
+      poNo,
+    });
+
+    let pdfBuffer = null;
+    try { pdfBuffer = await buildPurchaseOrderPdfBuffer(po); } catch {}
+    const slackRes = await sendPoAlert({ po, pdfBuffer });
+
+    res.status(201).json({
+      po,
+      queued,
+      slackRes,
+      pdfUrl: `/api/purchase-orders/${encodeURIComponent(poNo)}/pdf`,
+    });
+  } catch (err) {
+    console.error("[PO_CREATE]", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- Requests & Invoice Upload ---
-app.get("/api/requests", async (_req, res) => {
+app.get("/api/requests", async (req, res) => {
   try {
     const items = await callMcpTool("mcp/approvals.js", "list_requests");
-    res.json({ items });
+    const notes = getApprovalNotes();
+    let enriched = (Array.isArray(items) ? items : []).map((r) => ({
+      ...r,
+      rejection_reason: notes[r.token]?.rejectionReason || "",
+      decided_by: notes[r.token]?.decidedBy || "",
+    }));
+    if (String(req.query.mine || "") === "true" && req.query.by) {
+      const target = String(req.query.by).trim().toLowerCase();
+      enriched = enriched.filter((r) => String(r.requested_by || "").trim().toLowerCase() === target);
+    }
+    res.json({ items: enriched });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -671,7 +911,7 @@ app.post("/api/webhooks/slack", async (req, res) => {
 });
 
 // --- Execute Approved Request against Oracle AI DB ---
-async function handleDecision(token, decision) {
+async function handleDecision(token, decision, { reason = "", decidedBy = "Manager" } = {}) {
   const list = await ordsRequest("/sf_approval_requests/?limit=1000");
   const row = (list.items ?? []).find((r) => r.token === token);
   if (!row) return { status: 404, message: "Approval request not found." };
@@ -679,9 +919,9 @@ async function handleDecision(token, decision) {
     return { status: 400, message: `Already marked ${row.status}.` };
   }
 
-  if (decision === "APPROVED") {
-    const payload = JSON.parse(row.payload_json || "{}");
+  const payload = JSON.parse(row.payload_json || "{}");
 
+  if (decision === "APPROVED") {
     for (const act of payload.actions ?? []) {
       if (act.type === "CREATE_SKU") {
         await callMcpTool("mcp/inventory.js", "create_sku", {
@@ -726,7 +966,33 @@ async function handleDecision(token, decision) {
         due_date: payload.invoice.dueDate,
       });
     }
+
+    if (payload.markInvoicePaid?.id) {
+      await callMcpTool("mcp/invoices.js", "mark_invoice_paid", {
+        id: Number(payload.markInvoicePaid.id),
+        payment_ref: payload.markInvoicePaid.paymentRef || "",
+      });
+    }
   }
+
+  // Update PO status if linked
+  if (payload.poNo) {
+    const pos = readJsonFile(POS_FILE, []);
+    const idx = pos.findIndex((p) => p.poNo === payload.poNo);
+    if (idx !== -1) {
+      pos[idx].status = decision;
+      pos[idx].decidedBy = decidedBy;
+      pos[idx].decidedAt = new Date().toISOString();
+      if (reason) pos[idx].rejectionReason = reason;
+      writeJsonFile(POS_FILE, pos);
+    }
+  }
+
+  setApprovalNote(token, {
+    rejectionReason: decision === "REJECTED" ? String(reason || "").trim() : "",
+    decidedBy,
+    decidedAt: new Date().toISOString(),
+  });
 
   await ordsRequest(`/sf_approval_requests/${row.id}`, {
     method: "PUT",
@@ -744,6 +1010,14 @@ async function handleDecision(token, decision) {
       created_at: row.created_at ?? null,
       decided_at: new Date().toISOString(),
     },
+  });
+
+  pushNotification({
+    targetRole: "all",
+    type: decision === "APPROVED" ? "APPROVED" : "REJECTED",
+    title: `APR-${row.id} ${decision}`,
+    message: `${row.title}${decision === "REJECTED" && reason ? ` — Reason: ${reason}` : ""}`,
+    linkTab: "tracker",
   });
 
   return { status: 200, message: `Request APR-${row.id} ${decision}. Oracle AI DB updated.` };
@@ -837,7 +1111,8 @@ for (const action of ["approve", "reject"]) {
   });
   app.post(`/api/approvals/:token/${action}`, async (req, res) => {
     try {
-      const out = await handleDecision(req.params.token, decision);
+      const { reason = "", decidedBy = "Manager" } = req.body ?? {};
+      const out = await handleDecision(req.params.token, decision, { reason, decidedBy });
       res.status(out.status).json(out);
     } catch (err) {
       console.error(err);

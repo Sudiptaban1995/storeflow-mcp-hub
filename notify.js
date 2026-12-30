@@ -209,3 +209,92 @@ export async function sendPosReceiptAlert({ sale, pdfBuffer, lowStockTriggered =
   console.log("[POS_NOTIFY]", results, sale.invoiceNo);
   return results;
 }
+
+export async function sendPoAlert({ po, pdfBuffer }) {
+  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const managerUrl = `${base}/?tab=approvals`;
+  const poPdfUrl = `${base}/api/purchase-orders/${encodeURIComponent(po.poNo)}/pdf`;
+  const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const lines = (po.items || []).map((i) => `• ${i.sku} (${i.name}) × ${i.qty} — ₹${fmt(i.qty * i.unitCost)}`).join("\n");
+
+  const slackMsg =
+    `📦 *Purchase Order Drafted — ${escapeSlackText(po.poNo)}*\n` +
+    `Vendor: *${escapeSlackText(po.vendor)}*\n` +
+    `Est. Total: *₹${fmt(po.totalAmount)}*\n` +
+    `Requested By: ${escapeSlackText(po.createdBy || "Store Manager")}\n${lines}\n\n` +
+    `🔗 <${managerUrl}|Review in Approvals>  •  <${poPdfUrl}|Download PO PDF>`;
+
+  const results = { slack: "skipped" };
+
+  if (process.env.SLACK_BOT_TOKEN && process.env.SLACK_CHANNEL_ID && pdfBuffer) {
+    try {
+      const metaRes = await fetch(
+        `https://slack.com/api/files.getUploadURLExternal?filename=${encodeURIComponent(`${po.poNo}.pdf`)}&length=${pdfBuffer.length}`,
+        { headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, signal: AbortSignal.timeout(10000) }
+      );
+      const meta = await metaRes.json();
+      if (!meta.ok) throw new Error(meta.error);
+      await fetch(meta.upload_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: pdfBuffer,
+        signal: AbortSignal.timeout(15000),
+      });
+      const completeRes = await fetch("https://slack.com/api/files.completeUploadExternal", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          files: [{ id: meta.file_id, title: `Purchase Order ${po.poNo}` }],
+          channel_id: process.env.SLACK_CHANNEL_ID,
+          initial_comment: slackMsg,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const complete = await completeRes.json();
+      if (!complete.ok) throw new Error(complete.error);
+      results.slack = "sent_with_pdf";
+      return results;
+    } catch (e) {
+      console.warn("[PO_NOTIFY] Bot upload failed, using webhook:", e.message);
+    }
+  }
+
+  if (process.env.SLACK_WEBHOOK_URL) {
+    try {
+      const r = await fetch(process.env.SLACK_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: slackMsg }),
+        signal: AbortSignal.timeout(8000),
+      });
+      results.slack = r.ok ? "sent_with_links" : `error: ${r.status}`;
+    } catch (e) {
+      results.slack = `error: ${e.message}`;
+    }
+  }
+  console.log("[PO_NOTIFY]", results, po.poNo);
+  return results;
+}
+
+export async function sendInvoiceReminderAlert({ invoices = [] }) {
+  if (!invoices.length) return { slack: "skipped" };
+  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const lines = invoices.map((i) => `• *${escapeSlackText(i.invoice_no)}* (${escapeSlackText(i.vendor)}) — ₹${fmt(i.total_amount)} · ${escapeSlackText(i.status)}${i.due_date ? ` · due ${String(i.due_date).slice(0, 10)}` : ""}`).join("\n");
+  const msg = `⏰ *Vendor Invoice Payment Reminder*\n${lines}\n\n🔗 <${base}/?tab=invoices|Open Invoices & Payments>`;
+  if (process.env.SLACK_WEBHOOK_URL) {
+    try {
+      const r = await fetch(process.env.SLACK_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: msg }),
+        signal: AbortSignal.timeout(8000),
+      });
+      return { slack: r.ok ? "sent" : `error: ${r.status}` };
+    } catch (e) {
+      return { slack: `error: ${e.message}` };
+    }
+  }
+  console.log("[INV_REMIND]", msg);
+  return { slack: "skipped" };
+}

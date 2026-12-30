@@ -624,7 +624,10 @@
           : `Slack: ${notifyResults?.slack || "skipped"}`;
 
     const lowNotice = (sale.lowStockTriggered || []).length
-      ? `<div class="no-print mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] text-amber-900"><strong>Internal Note (not printed):</strong> Low stock triggered — ${sale.lowStockTriggered.map((x) => `${esc(x.sku)} (${x.qtyAfter} left)`).join(", ")}</div>`
+      ? `<div class="no-print mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span><strong>Internal Note (not printed):</strong> Low stock — ${sale.lowStockTriggered.map((x) => `${esc(x.sku)} (${x.qtyAfter} left)`).join(", ")}</span>
+          <button type="button" id="btn-pos-draft-low-po" class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shrink-0">Draft PO</button>
+        </div>`
       : "";
 
     document.getElementById("pos-receipt-content").innerHTML = `
@@ -699,6 +702,10 @@
       </div>`;
 
     document.getElementById("pos-receipt-pdf-link").href = pdfHref;
+    document.getElementById("btn-pos-draft-low-po")?.addEventListener("click", () => {
+      document.getElementById("pos-receipt-modal").classList.add("hidden");
+      if (typeof window.openPoModal === "function") window.openPoModal(sale.lowStockTriggered);
+    });
     document.getElementById("pos-receipt-modal").classList.remove("hidden");
   }
 

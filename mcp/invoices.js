@@ -40,4 +40,27 @@ server.tool(
   }
 );
 
+server.tool(
+  "mark_invoice_paid",
+  "Marks an existing vendor invoice as PAID in Oracle AI DB.",
+  {
+    id: z.number(),
+    payment_ref: z.string().optional(),
+  },
+  async ({ id }) => {
+    const key = encodeURIComponent(id);
+    const current = await ordsRequest(`/sf_invoices/${key}`);
+    const updated = {
+      id: current.id,
+      invoice_no: current.invoice_no,
+      vendor: current.vendor,
+      total_amount: current.total_amount,
+      status: "PAID",
+      due_date: current.due_date ?? null,
+    };
+    await ordsRequest(`/sf_invoices/${key}`, { method: "PUT", body: updated });
+    return { content: [{ type: "text", text: JSON.stringify({ ...updated, paid: true }) }] };
+  }
+);
+
 await server.connect(new StdioServerTransport());
