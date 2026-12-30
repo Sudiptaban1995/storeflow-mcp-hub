@@ -38,6 +38,8 @@ export async function pollGmailForInvoices(queueApprovalFn) {
         );
         if (!attachments.length) continue;
 
+        let anyParsed = false;
+        let allSucceeded = true;
         for (const att of attachments) {
           try {
             const ext = await extractInvoiceFromFile(att.content, att.contentType);
@@ -56,13 +58,17 @@ export async function pollGmailForInvoices(queueApprovalFn) {
               invoice: ext,
             });
             queued.push({ invoiceNo: ext.invoiceNo, token: result.token });
+            anyParsed = true;
           } catch (err) {
+            allSucceeded = false;
             console.error("[INVOICE_WATCHER] Attachment parse failed:", att.filename, err.message);
           }
         }
 
-        processedMessageIds.add(msgId);
-        await client.messageFlagsAdd(msg.uid, ["\\Seen"], { uid: true });
+        if (anyParsed && allSucceeded) {
+          processedMessageIds.add(msgId);
+          await client.messageFlagsAdd(msg.uid, ["\\Seen"], { uid: true });
+        }
       }
     } finally {
       lock.release();

@@ -19,8 +19,11 @@ server.tool(
     try {
       const item = await ordsRequest(`/sf_inventory/${encodeURIComponent(code)}`);
       return { content: [{ type: "text", text: JSON.stringify({ ...item, found: true }) }] };
-    } catch {
-      return { content: [{ type: "text", text: JSON.stringify({ sku: code, qty: 0, found: false }) }] };
+    } catch (err) {
+      if (err?.status === 404) {
+        return { content: [{ type: "text", text: JSON.stringify({ sku: code, qty: 0, found: false }) }] };
+      }
+      throw err;
     }
   }
 );
@@ -107,8 +110,12 @@ server.tool(
     let current = null;
     try {
       current = await ordsRequest(`/sf_inventory/${key}`);
-    } catch {
-      current = null;
+    } catch (err) {
+      if (err?.status === 404) {
+        current = null;
+      } else {
+        throw err;
+      }
     }
 
     if (!current) {

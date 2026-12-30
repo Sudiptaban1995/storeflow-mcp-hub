@@ -7,15 +7,48 @@
   <title>StoreFlow AI — Oracle MCP Hub</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
   <style>
     body {
-      font-family: 'Inter', system-ui, sans-serif;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background: #f8fafc;
       color: #0f172a;
     }
 
     .tabular-nums {
       font-variant-numeric: tabular-nums;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.9); }
+    }
+
+    .pulse-dot {
+      animation: pulse-dot 1.2s ease-in-out infinite;
+    }
+
+    @media print {
+      header, .no-print, #toast, #login-screen {
+        display: none !important;
+      }
+      body {
+        background: #fff !important;
+      }
+      #app-shell {
+        max-width: 100% !important;
+        padding: 0 !important;
+      }
+      #view-reports {
+        display: block !important;
+      }
+      .shadow-sm, .shadow-lg {
+        box-shadow: none !important;
+      }
+      .print-break-avoid {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
     }
   </style>
 </head>
@@ -26,8 +59,11 @@
   <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-lg max-w-md w-full p-7 space-y-5">
       <div>
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold mb-2">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Oracle Autonomous AI DB
+        </div>
         <h1 class="text-2xl font-bold tracking-tight">StoreFlow AI</h1>
-        <p class="text-xs text-slate-500 mt-1">Oracle Autonomous AI DB &middot; Multi-MCP Store Hub</p>
+        <p class="text-xs text-slate-500 mt-1">Multi-MCP Store Hub &middot; Approvals, Invoices &amp; AI Reporting</p>
       </div>
       <form id="login-form" class="space-y-3">
         <div>
@@ -41,16 +77,16 @@
             class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
         </div>
         <p id="login-err" class="text-xs text-rose-600 hidden"></p>
-        <button type="submit"
-          class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">Sign
+        <button id="login-btn" type="submit"
+          class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60 transition">Sign
           In</button>
       </form>
       <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
-        <button type="button" onclick="fillLogin('manager@store.com','manager123')"
-          class="p-2 rounded-lg bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100">Use Manager
+        <button type="button" data-fill-email="manager@store.com" data-fill-pass="manager123"
+          class="p-2 rounded-lg bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 transition">Use Manager
           Demo</button>
-        <button type="button" onclick="fillLogin('associate@store.com','associate123')"
-          class="p-2 rounded-lg bg-teal-50 text-teal-700 font-semibold hover:bg-teal-100">Use Associate Demo</button>
+        <button type="button" data-fill-email="associate@store.com" data-fill-pass="associate123"
+          class="p-2 rounded-lg bg-teal-50 text-teal-700 font-semibold hover:bg-teal-100 transition">Use Associate Demo</button>
       </div>
     </div>
   </div>
@@ -58,7 +94,7 @@
   <!-- MAIN APP -->
   <div id="app-shell" class="hidden max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
     <div id="toast"
-      class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-medium">
+      class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-medium max-w-sm">
     </div>
 
     <!-- Header -->
@@ -68,7 +104,13 @@
           <h1 class="text-xl sm:text-2xl font-bold">StoreFlow AI — Oracle MCP Hub</h1>
           <span id="role-pill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
         </div>
-        <p class="text-xs text-slate-500 mt-0.5">Live Oracle AI DB (OAuth 2.0) &middot; Auto-syncs every 30s</p>
+        <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+          <span>Live Oracle AI DB (OAuth 2.0)</span>
+          <span>&middot;</span>
+          <span id="sync-status" class="inline-flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Auto-syncs every 30s
+          </span>
+        </p>
       </div>
 
       <div class="flex items-center flex-wrap gap-2">
@@ -86,6 +128,8 @@
           <button id="nav-approvals" data-tab="approvals"
             class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Approvals
             (<span id="pending-count">0</span>)</button>
+          <button id="nav-reports" data-tab="reports"
+            class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">AI Reports</button>
           <button id="nav-users" data-tab="users"
             class="tab-btn hidden px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Users</button>
         </nav>
@@ -97,47 +141,75 @@
     <!-- TAB: COMMAND HUB -->
     <section id="view-hub" class="space-y-5">
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <button type="button" data-kpi-jump="ALL"
+          class="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:border-slate-400 transition">
           <div class="text-xs font-semibold text-slate-500">Total SKUs</div>
           <div id="kpi-skus" class="text-2xl font-bold tabular-nums mt-1">0</div>
-        </div>
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-[11px] text-slate-400 mt-0.5">Click to browse all</div>
+        </button>
+        <button type="button" data-kpi-jump="ALL"
+          class="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:border-slate-400 transition">
           <div class="text-xs font-semibold text-slate-500">Total Units</div>
           <div id="kpi-units" class="text-2xl font-bold tabular-nums mt-1">0</div>
-        </div>
-        <div class="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm bg-amber-50/40">
+          <div id="kpi-val-sub" class="text-[11px] text-slate-400 mt-0.5">₹0 stock value</div>
+        </button>
+        <button type="button" data-kpi-jump="LOW"
+          class="text-left bg-white rounded-2xl border border-amber-200 p-4 shadow-sm bg-amber-50/40 hover:border-amber-400 transition">
           <div class="text-xs font-semibold text-amber-700">Low Stock (&lt; 10)</div>
           <div id="kpi-low" class="text-2xl font-bold tabular-nums text-amber-700 mt-1">0</div>
-        </div>
-        <div class="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm bg-rose-50/40">
+          <div class="text-[11px] text-amber-600/80 mt-0.5">Click to filter</div>
+        </button>
+        <button type="button" data-kpi-jump="ZERO"
+          class="text-left bg-white rounded-2xl border border-rose-200 p-4 shadow-sm bg-rose-50/40 hover:border-rose-400 transition">
           <div class="text-xs font-semibold text-rose-700">Out of Stock (0)</div>
           <div id="kpi-zero" class="text-2xl font-bold tabular-nums text-rose-700 mt-1">0</div>
-        </div>
+          <div class="text-[11px] text-rose-600/80 mt-0.5">Click to filter</div>
+        </button>
       </div>
 
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
         <form id="ask-form" class="flex flex-col sm:flex-row gap-2.5">
           <input id="ask-input" type="text"
             placeholder="Ask a question OR command (e.g. 'How many SKUs have <10 stock?' or 'Create SKU-1100, Laser Printer, category Printer, qty 10, reorder 5, price 12999')"
             class="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
           <button id="ask-btn" type="submit"
-            class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 shrink-0">Run
+            class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60 shrink-0 transition">Run
             MCP Hub</button>
         </form>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-semibold text-slate-400 mr-1">Quick prompts:</span>
+          <button type="button" data-quick-ask="Give me today's store briefing across stock, invoices, and pending approvals."
+            class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition">Store Briefing</button>
+          <button type="button" data-quick-ask="Which SKUs are below their reorder level and what is the estimated restock cost?"
+            class="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-medium transition">Low Stock Alert</button>
+          <button type="button" data-quick-ask="Show me all overdue or pending vendor invoices with due dates and amounts."
+            class="px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium transition">Overdue Invoices</button>
+          <button type="button" data-quick-ask="Summarize all pending approval requests waiting for manager decision."
+            class="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium transition">Pending Approvals</button>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-5 gap-5">
         <div class="lg:col-span-3 space-y-5">
-          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">AI Response</h2>
-            <div id="statement-body" class="text-sm text-slate-700 whitespace-pre-line leading-relaxed">Ask anything
-              about inventory, invoices, or approvals—or command Gemini to create, update, restock, or delete SKUs.
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">AI Conversation &amp; MCP Memory</h2>
+                <p class="text-[11px] text-slate-400">Remembers earlier turns so you can ask follow-ups like &ldquo;add 10 more qty for this SKU&rdquo;</p>
+              </div>
+              <button type="button" id="btn-clear-chat"
+                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold shrink-0 transition">Clear Chat</button>
+            </div>
+            <div id="chat-thread" class="space-y-3 max-h-[380px] overflow-y-auto pr-1 text-sm text-slate-700 leading-relaxed">
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-500">
+                Ask anything about inventory, invoices, or approvals—or follow up on an earlier answer to create, update, restock, or delete SKUs via MCP tools.
+              </div>
             </div>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Low Stock Watchlist (&lt; 10
               Units)</h2>
-            <div id="low-stock-panel" class="space-y-2 text-sm text-slate-500">All SKUs currently have 10+ units.</div>
+            <div id="low-stock-panel" class="space-y-2 text-sm text-slate-500">Loading live stock...</div>
           </div>
         </div>
         <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
@@ -147,12 +219,12 @@
       </div>
     </section>
 
-    <!-- TAB: INVENTORY (Manual CRUD + Excel Mass Upload) -->
+    <!-- TAB: INVENTORY (Manual CRUD + Search/Filter + Excel Mass Upload) -->
     <section id="view-inventory" class="hidden space-y-4">
       <div
-        class="flex flex-wrap items-center justify-between gap-2 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        class="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" onclick="openSkuModal('CREATE')"
+          <button type="button" id="btn-open-create-sku"
             class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">+ Create
             SKU</button>
           <a href="/api/inventory/template"
@@ -163,9 +235,26 @@
           <input id="excel-file" type="file" accept=".xlsx,.xls,.csv"
             class="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:text-xs file:font-semibold hover:file:bg-slate-200" />
           <button id="excel-parse-btn" type="button"
-            class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Preview
+            class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-60">Preview
             Mass Upload</button>
         </div>
+      </div>
+
+      <!-- Inventory Filters -->
+      <div class="flex flex-wrap items-center gap-2 bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-sm">
+        <input id="inv-search" type="text" placeholder="Search SKU, product name, or category..."
+          class="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
+        <select id="inv-category-filter"
+          class="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none">
+          <option value="ALL">All Categories</option>
+        </select>
+        <div class="flex items-center gap-1" id="inv-status-pills">
+          <button type="button" data-inv-status="ALL" class="inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 text-white">All</button>
+          <button type="button" data-inv-status="LOW" class="inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-amber-50">Low (&lt;10)</button>
+          <button type="button" data-inv-status="REORDER" class="inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-amber-50">Below Reorder</button>
+          <button type="button" data-inv-status="ZERO" class="inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-rose-50">Out of Stock</button>
+        </div>
+        <span id="inv-match-count" class="text-[11px] text-slate-400 font-medium ml-auto"></span>
       </div>
 
       <div id="excel-preview" class="hidden bg-white rounded-2xl border border-indigo-200 p-4 shadow-sm space-y-3">
@@ -196,7 +285,7 @@
         <input id="invoice-file" type="file" accept=".pdf,.png,.jpg,.jpeg"
           class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-900 file:text-white file:text-xs file:font-semibold hover:file:bg-slate-800" />
         <button id="parse-btn" type="button"
-          class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Extract with
+          class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60">Extract with
           Gemini Vision</button>
         <p class="text-xs text-slate-500">Existing SKUs update live stock; any <strong>new SKU</strong> not in Oracle DB
           will be auto-created on approval.</p>
@@ -209,9 +298,9 @@
 
     <!-- TAB: TRACKER -->
     <section id="view-tracker" class="hidden space-y-4">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between flex-wrap gap-2">
         <h2 class="text-base font-bold">Live Request Status Tracker</h2>
-        <button type="button" onclick="refreshData()"
+        <button type="button" data-refresh-live
           class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Refresh
           Live</button>
       </div>
@@ -220,13 +309,199 @@
 
     <!-- TAB: MANAGER APPROVALS -->
     <section id="view-approvals" class="hidden space-y-4">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between flex-wrap gap-2">
         <h2 class="text-base font-bold">Pending Approvals Queue</h2>
-        <button type="button" onclick="refreshData()"
+        <button type="button" data-refresh-live
           class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Refresh
           Live</button>
       </div>
       <div id="approvals-list" class="space-y-4"></div>
+    </section>
+
+    <!-- TAB: MANAGER INTERACTIVE AI REPORTS -->
+    <section id="view-reports" class="hidden space-y-5">
+      <!-- Report Idea Composer -->
+      <div class="no-print bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div>
+            <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold mb-1">
+              Manager Exclusive &middot; Read-Only Oracle SELECT
+            </div>
+            <h2 class="text-lg font-bold tracking-tight">Interactive AI Report Studio</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Type any report idea—Gemini interprets it, builds &amp; runs the right read-only <code>SELECT</code> query against live Oracle AI DB tables, visualizes the findings, and exports a ready-to-share PDF.</p>
+          </div>
+          <div id="report-history-wrap" class="hidden shrink-0">
+            <label class="block text-[10px] font-semibold text-slate-400 uppercase mb-1">Saved Reports</label>
+            <select id="report-history-select"
+              class="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl max-w-[230px]">
+            </select>
+          </div>
+        </div>
+
+        <form id="report-form" class="space-y-3">
+          <textarea id="report-idea-input" rows="2"
+            placeholder="Describe the report you need (e.g., 'Show all low-stock items below reorder level with estimated restock cost grouped or ranked by urgency' or 'Vendor invoice overdue exposure vs paid totals')"
+            class="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 resize-y"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] font-semibold text-slate-400 mr-1">Ideas:</span>
+              <button type="button" data-report-idea="Show all SKUs below reorder level or out of stock, ranked by restock cost, with an urgent replenishment plan."
+                class="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-medium transition">Low Stock &amp; Restock Plan</button>
+              <button type="button" data-report-idea="Group inventory by category showing SKU count, total units, and total inventory stock value in INR."
+                class="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-medium transition">Category Valuation</button>
+              <button type="button" data-report-idea="Analyze vendor invoices showing overdue and pending invoices vs paid amounts, ranked by total exposure."
+                class="px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium transition">Invoice Aging &amp; Overdue</button>
+              <button type="button" data-report-idea="Analyze approval requests grouped by status showing count and total INR value, plus highlight any pending bottlenecks."
+                class="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium transition">Approval Bottlenecks</button>
+              <button type="button" data-report-idea="Give me a full executive store health brief covering inventory value, low stock risk, overdue vendor invoices, and pending approvals."
+                class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium transition">Executive Store Health</button>
+            </div>
+            <button id="report-generate-btn" type="submit"
+              class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-semibold hover:bg-indigo-700 disabled:opacity-60 transition shrink-0">
+              Generate Interactive Report
+            </button>
+          </div>
+        </form>
+
+        <!-- Progress pipeline -->
+        <div id="report-progress" class="hidden pt-2 border-t border-slate-100">
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <span id="rp-step-1" class="inline-flex items-center gap-1.5 text-indigo-700 font-semibold">
+              <span class="w-2 h-2 rounded-full bg-indigo-600 pulse-dot"></span> 1. Reading idea &amp; planning SELECT
+            </span>
+            <span class="text-slate-300">→</span>
+            <span id="rp-step-2" class="inline-flex items-center gap-1.5 text-slate-400 font-medium">
+              <span class="w-2 h-2 rounded-full bg-slate-300"></span> 2. Executing on Oracle MCP DB
+            </span>
+            <span class="text-slate-300">→</span>
+            <span id="rp-step-3" class="inline-flex items-center gap-1.5 text-slate-400 font-medium">
+              <span class="w-2 h-2 rounded-full bg-slate-300"></span> 3. Grounding insights &amp; charts
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="report-empty" class="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center space-y-2">
+        <div class="text-3xl">📊</div>
+        <h3 class="text-sm font-bold text-slate-800">No report generated yet</h3>
+        <p class="text-xs text-slate-500 max-w-md mx-auto">Pick one of the starter ideas above or type your own business question. StoreFlow AI will run the exact read-only <code>SELECT</code> query on your live Oracle DB and produce an interactive, PDF-downloadable executive report.</p>
+      </div>
+
+      <!-- Interactive Report Output -->
+      <div id="report-canvas" class="hidden space-y-5">
+        <!-- Toolbar -->
+        <div class="no-print bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <div class="flex items-center flex-wrap gap-2">
+              <span id="rpt-id-badge" class="px-2 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[11px] font-bold"></span>
+              <span id="rpt-meta-time" class="text-[11px] text-slate-500"></span>
+              <span id="rpt-tables-badges" class="flex flex-wrap gap-1"></span>
+            </div>
+            <h3 id="rpt-title" class="text-lg font-bold text-slate-900"></h3>
+            <p id="rpt-subtitle" class="text-xs text-slate-500"></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" id="btn-toggle-sql"
+              class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">Inspect SQL</button>
+            <button type="button" id="btn-rerun-report"
+              class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">Re-run Live</button>
+            <button type="button" id="btn-export-csv"
+              class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">Export CSV</button>
+            <button type="button" id="btn-print-report"
+              class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">Print</button>
+            <button type="button" id="btn-download-pdf"
+              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition">Download PDF</button>
+          </div>
+        </div>
+
+        <!-- Collapsible SQL Inspector -->
+        <div id="rpt-sql-panel" class="hidden bg-slate-900 text-slate-100 rounded-2xl p-4 space-y-2 print-break-avoid">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Executed Read-Only SELECT Query</span>
+            <span id="rpt-sql-stats" class="text-[11px] text-slate-400 font-mono"></span>
+          </div>
+          <pre id="rpt-sql-code" class="text-xs font-mono text-indigo-200 bg-slate-950/70 rounded-xl p-3 overflow-x-auto whitespace-pre-wrap"></pre>
+          <p id="rpt-sql-explanation" class="text-xs text-slate-300"></p>
+        </div>
+
+        <!-- Verified KPI Row -->
+        <div id="rpt-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-4 print-break-avoid"></div>
+
+        <!-- Executive Summary + Insights + Chart -->
+        <div class="grid grid-cols-1 lg:grid-cols-5 gap-5">
+          <div class="lg:col-span-3 space-y-5">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 print-break-avoid">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Executive Summary</h4>
+              <p id="rpt-summary" class="text-sm text-slate-700 leading-relaxed"></p>
+              <div class="pt-2 border-t border-slate-100">
+                <h5 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Key Findings</h5>
+                <ul id="rpt-findings" class="space-y-1.5 text-xs text-slate-700 list-disc pl-5"></ul>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 print-break-avoid">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Recommended Actions</h4>
+              <div id="rpt-recommendations" class="space-y-2.5"></div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 print-break-avoid flex flex-col">
+            <div class="flex items-start justify-between gap-2">
+              <h4 id="rpt-chart-title" class="text-xs font-bold uppercase tracking-wider text-slate-500">Chart</h4>
+              <div class="no-print flex items-center gap-1" id="rpt-chart-types">
+                <button type="button" data-chart-type="bar" class="rpt-ct-btn px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-900 text-white">Bar</button>
+                <button type="button" data-chart-type="horizontalBar" class="rpt-ct-btn px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">H-Bar</button>
+                <button type="button" data-chart-type="doughnut" class="rpt-ct-btn px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">Ring</button>
+                <button type="button" data-chart-type="line" class="rpt-ct-btn px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">Line</button>
+              </div>
+            </div>
+            <div class="relative flex-1 min-h-[260px] w-full"><canvas id="report-chart"></canvas></div>
+            <p class="text-[11px] text-slate-400">Chart updates live as you search or filter the table below.</p>
+          </div>
+        </div>
+
+        <!-- Interactive Primary Result Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="no-print p-4 border-b border-slate-100 flex flex-wrap items-center gap-2.5">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mr-2">Query Results</h4>
+            <input id="rpt-search" type="text" placeholder="Filter rows..."
+              class="flex-1 min-w-[180px] max-w-xs px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+            <div id="rpt-filter-pills" class="flex flex-wrap items-center gap-1.5"></div>
+            <span id="rpt-row-counter" class="text-[11px] text-slate-400 font-medium ml-auto"></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead id="rpt-thead" class="bg-slate-50 text-slate-500 uppercase text-[11px]"></thead>
+              <tbody id="rpt-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Supporting Cross-Table Sections -->
+        <div id="rpt-extra-tables" class="space-y-4"></div>
+
+        <!-- Manager Notes & Follow-Up Refine -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2 print-break-avoid">
+            <label for="rpt-manager-notes" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Manager Notes (Included in PDF Export)</label>
+            <textarea id="rpt-manager-notes" rows="3"
+              placeholder="Add executive sign-off comments, vendor follow-up owners, or budget approval notes before downloading the PDF..."
+              class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20"></textarea>
+          </div>
+          <div class="no-print bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
+            <label for="rpt-refine-input" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Refine or Pivot This Report</label>
+            <form id="rpt-refine-form" class="flex flex-col sm:flex-row gap-2">
+              <input id="rpt-refine-input" type="text"
+                placeholder="e.g. 'Only show items priced above ₹1,000' or 'Group by vendor instead'"
+                class="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+              <button type="submit" id="rpt-refine-btn"
+                class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shrink-0">Refine Report</button>
+            </form>
+            <p class="text-[11px] text-slate-400">Re-queries live Oracle DB with your refined instructions while preserving context.</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- TAB: MANAGER USERS -->
@@ -306,7 +581,7 @@
         </div>
       </div>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="closeSkuModal()"
+        <button type="button" id="btn-cancel-sku"
           class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Cancel</button>
         <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Submit for
           Approval</button>
@@ -318,12 +593,33 @@
     let currentUser = null;
     let inventory = [];
     let requests = [];
+    let usersList = [];
+    let chatHistory = [];
     let stockChart = null;
+    let reportChart = null;
     let pollTimer = null;
 
-    const fmtINR = n => "₹" + Number(n || 0).toLocaleString("en-IN");
+    // Inventory filter state
+    let invFilterStatus = "ALL";
+
+    // Interactive Report state
+    let currentReport = null;
+    let reportHistory = [];
+    let reportSort = { col: null, dir: "ASC" };
+    let reportFilterPill = { col: null, val: "ALL" };
+    let reportChartType = "bar";
+
+    const REPORT_HISTORY_KEY = "sf_manager_reports_v1";
+    const CHART_COLORS = [
+      "#4f46e5", "#059669", "#f59e0b", "#e11d48", "#0ea5e9",
+      "#8b5cf6", "#14b8a6", "#f97316", "#64748b", "#ec4899"
+    ];
+
+    const fmtINR = n => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    const fmtNum = n => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
     const isManager = () => currentUser?.role === "manager";
     const normStatus = s => String(s || "").trim().toUpperCase();
+    const prettyCol = c => String(c || "").replaceAll("_", " ").replace(/\b\w/g, m => m.toUpperCase());
 
     function escapeHtml(str) {
       return String(str ?? "")
@@ -338,107 +634,226 @@
       return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     }
 
+    function formatAlertSummary(res = {}) {
+      return `Email: ${res.email || "skipped"}, Slack: ${res.slack || "skipped"}, WhatsApp: ${res.whatsapp || "skipped"}`;
+    }
+
     function toast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
-      el.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-xl text-xs font-medium text-white ${isError ? "bg-rose-600" : "bg-slate-900"}`;
+      el.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-xl text-xs font-medium text-white max-w-sm ${isError ? "bg-rose-600" : "bg-slate-900"}`;
       el.classList.remove("hidden");
       clearTimeout(toast._t);
-      toast._t = setTimeout(() => el.classList.add("hidden"), 4000);
+      toast._t = setTimeout(() => el.classList.add("hidden"), 4500);
     }
 
-    function fillLogin(email, pass) {
-      document.getElementById("login-email").value = email;
-      document.getElementById("login-pass").value = pass;
+    function renderChatThread(thinking = false) {
+      const box = document.getElementById("chat-thread");
+      if (!box) return;
+      if (!chatHistory.length && !thinking) {
+        box.innerHTML = `<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-500">Ask anything about inventory, invoices, or approvals—or follow up on an earlier answer to create, update, restock, or delete SKUs via MCP tools.</div>`;
+        return;
+      }
+      const modeBadge = (mode) => {
+        if (mode === "ACTION") return `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">ACTION QUEUED</span>`;
+        if (mode === "NEED_INFO") return `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">NEED INFO</span>`;
+        return `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">QUERY</span>`;
+      };
+      box.innerHTML = chatHistory.map(msg => {
+        if (msg.role === "user") {
+          return `<div class="flex justify-end">
+            <div class="max-w-[85%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-slate-900 text-white text-xs leading-relaxed whitespace-pre-line">${escapeHtml(msg.text)}</div>
+          </div>`;
+        }
+        const toolsHtml = (msg.mcpToolsUsed || []).length
+          ? `<div class="flex flex-wrap gap-1 mt-2">${msg.mcpToolsUsed.map(t => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[9px] text-slate-500">${escapeHtml(t)}</span>`).join("")}</div>`
+          : "";
+        return `<div class="flex justify-start">
+          <div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-slate-50 border border-slate-200 text-slate-800 text-xs leading-relaxed">
+            <div class="flex items-center flex-wrap gap-1.5 mb-1">
+              ${modeBadge(msg.mode)}
+              ${msg.modelUsed ? `<span class="text-[9px] font-mono text-slate-400">${escapeHtml(msg.modelUsed)}</span>` : ""}
+            </div>
+            <div class="whitespace-pre-line">${formatStatement(msg.text)}</div>
+            ${toolsHtml}
+          </div>
+        </div>`;
+      }).join("") + (thinking ? `<div class="flex justify-start"><div class="px-3.5 py-2 rounded-2xl rounded-bl-sm bg-indigo-50 border border-indigo-100 text-indigo-700 text-xs font-medium inline-flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-indigo-600 pulse-dot"></span> Reading history &amp; calling MCP servers…</div></div>` : "");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function resetDashboardState() {
+      inventory = [];
+      requests = [];
+      usersList = [];
+      chatHistory = [];
+      invFilterStatus = "ALL";
+      currentReport = null;
+      reportSort = { col: null, dir: "ASC" };
+      reportFilterPill = { col: null, val: "ALL" };
+
+      if (stockChart) { stockChart.destroy(); stockChart = null; }
+      if (reportChart) { reportChart.destroy(); reportChart = null; }
+
+      document.getElementById("kpi-skus").textContent = "—";
+      document.getElementById("kpi-units").textContent = "—";
+      document.getElementById("kpi-val-sub").textContent = "Loading...";
+      document.getElementById("kpi-low").textContent = "—";
+      document.getElementById("kpi-zero").textContent = "—";
+      document.getElementById("pending-count").textContent = "0";
+      document.getElementById("sync-status").innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span> Loading live data…`;
+      document.getElementById("low-stock-panel").innerHTML = `<p class="text-xs text-slate-400">Loading live stock...</p>`;
+      document.getElementById("inv-tbody").innerHTML = "";
+      document.getElementById("inv-search").value = "";
+      document.getElementById("inv-category-filter").innerHTML = `<option value="ALL">All Categories</option>`;
+      document.getElementById("inv-match-count").textContent = "";
+      document.getElementById("tracker-list").innerHTML = "";
+      document.getElementById("approvals-list").innerHTML = "";
+      document.getElementById("users-tbody").innerHTML = "";
+      document.getElementById("ask-input").value = "";
+      document.getElementById("excel-preview").classList.add("hidden");
+      document.getElementById("excel-preview").innerHTML = "";
+      document.getElementById("extracted-box").innerHTML = `<span class="text-slate-400">Upload an invoice PDF/image to preview.</span>`;
+      document.getElementById("report-canvas").classList.add("hidden");
+      document.getElementById("report-empty").classList.remove("hidden");
+      document.getElementById("report-idea-input").value = "";
+      document.getElementById("rpt-manager-notes").value = "";
+      renderChatThread(false);
     }
 
     function enterApp(user) {
       currentUser = user;
-      document.getElementById("login-screen").classList.add("hidden");
-      document.getElementById("app-shell").classList.remove("hidden");
+      resetDashboardState();
       document.getElementById("role-pill").textContent = `${currentUser.name} (${currentUser.role})`;
       document.getElementById("role-pill").className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${isManager() ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}`;
+      // Always switch directly to Command Hub home page BEFORE revealing app shell
+      switchTab("hub");
+      document.getElementById("login-screen").classList.add("hidden");
+      document.getElementById("app-shell").classList.remove("hidden");
+      loadReportHistory();
     }
 
     function switchTab(id) {
-      if ((id === "approvals" || id === "users") && !isManager()) id = "tracker";
-      ["hub", "inventory", "upload", "tracker", "approvals", "users"].forEach(t => {
-        document.getElementById(`view-${t}`).classList.toggle("hidden", t !== id);
+      if ((id === "approvals" || id === "users" || id === "reports") && !isManager()) id = "hub";
+      ["hub", "inventory", "upload", "tracker", "approvals", "reports", "users"].forEach(t => {
+        const el = document.getElementById(`view-${t}`);
+        if (el) el.classList.toggle("hidden", t !== id);
       });
       document.querySelectorAll(".tab-btn").forEach(b => {
         const active = b.dataset.tab === id;
-        const hideTab = (b.id === "nav-approvals" || b.id === "nav-users") && !isManager();
-        b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
+        const hideTab = (b.id === "nav-approvals" || b.id === "nav-users" || b.id === "nav-reports") && !isManager();
+        b.className = `tab-btn ${hideTab ? "hidden " : ""}px-3 py-1.5 rounded-lg text-xs font-semibold transition ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
       });
       if (id === "hub") renderChart();
       if (id === "users") loadUsers();
+      if (id === "reports" && currentReport) renderReportChart();
     }
 
     async function refreshData() {
+      const syncEl = document.getElementById("sync-status");
       try {
         const [invRes, reqRes] = await Promise.all([
           fetch("/api/inventory", { cache: "no-store" }).then(r => r.json()),
           fetch("/api/requests", { cache: "no-store" }).then(r => r.json()),
         ]);
-        inventory = invRes.items || [];
-        requests = (reqRes.items || []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        if (invRes.error) throw new Error(invRes.error);
+        if (reqRes.error) throw new Error(reqRes.error);
+        inventory = Array.isArray(invRes.items) ? invRes.items : [];
+        requests = (Array.isArray(reqRes.items) ? reqRes.items : []).sort((a, b) => (b.id || 0) - (a.id || 0));
+        syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Synced ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
         renderKPIs();
+        populateCategoryFilter();
         renderInventory();
         renderTracker();
         renderApprovals();
         renderChart();
       } catch (err) {
         console.error("Refresh failed:", err);
+        syncEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Sync error`;
       }
     }
 
     function renderKPIs() {
       const totalUnits = inventory.reduce((sum, i) => sum + Number(i.qty || 0), 0);
+      const totalVal = inventory.reduce((sum, i) => sum + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
       const lowItems = inventory.filter(i => Number(i.qty || 0) < 10);
       const zeroItems = inventory.filter(i => Number(i.qty || 0) === 0);
 
       document.getElementById("kpi-skus").textContent = inventory.length;
-      document.getElementById("kpi-units").textContent = totalUnits;
+      document.getElementById("kpi-units").textContent = fmtNum(totalUnits);
+      document.getElementById("kpi-val-sub").textContent = `${fmtINR(totalVal)} stock value`;
       document.getElementById("kpi-low").textContent = lowItems.length;
       document.getElementById("kpi-zero").textContent = zeroItems.length;
 
       const panel = document.getElementById("low-stock-panel");
       panel.innerHTML = lowItems.length
         ? lowItems.map(i => `
-            <div class="flex items-center justify-between p-2.5 rounded-xl border ${Number(i.qty) === 0 ? "bg-rose-50 border-rose-200" : "bg-amber-50 border-amber-200"}">
+            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${Number(i.qty) === 0 ? "bg-rose-50 border-rose-200" : "bg-amber-50 border-amber-200"}">
               <div>
                 <span class="font-mono text-xs font-bold">${escapeHtml(i.sku)}</span>
                 <span class="ml-2 text-xs font-medium text-slate-800">${escapeHtml(i.name)}</span>
               </div>
-              <span class="px-2 py-0.5 rounded-full text-xs font-bold ${Number(i.qty) === 0 ? "bg-rose-600 text-white" : "bg-amber-500 text-white"}">${i.qty} left</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold ${Number(i.qty) === 0 ? "bg-rose-600 text-white" : "bg-amber-500 text-white"}">${i.qty} left</span>
+                <button type="button" data-quick-restock="${escapeHtml(i.sku)}" class="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800">+15</button>
+              </div>
             </div>`).join("")
         : `<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">All SKUs currently have 10 or more units in stock.</p>`;
     }
 
     function renderChart() {
-      if (!inventory.length) return;
       const ctx = document.getElementById("stock-chart").getContext("2d");
-      if (stockChart) stockChart.destroy();
+      if (stockChart) { stockChart.destroy(); stockChart = null; }
+      if (!inventory.length) return;
       stockChart = new Chart(ctx, {
         type: "bar",
         data: {
-          labels: inventory.map(i => i.sku.replace("SKU-", "#")),
+          labels: inventory.map(i => String(i.sku || "").replace("SKU-", "#")),
           datasets: [
             {
               label: "Available",
-              data: inventory.map(i => i.qty),
+              data: inventory.map(i => Number(i.qty || 0)),
               backgroundColor: inventory.map(i => Number(i.qty) === 0 ? "#e11d48" : Number(i.qty) < 10 ? "#f59e0b" : "#10b981"),
               borderRadius: 6,
             },
-            { label: "Reorder", data: inventory.map(i => i.reorder_level), backgroundColor: "#cbd5e1", borderRadius: 6 },
+            { label: "Reorder", data: inventory.map(i => Number(i.reorder_level || 0)), backgroundColor: "#cbd5e1", borderRadius: 6 },
           ],
         },
         options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } },
       });
     }
 
+    function populateCategoryFilter() {
+      const sel = document.getElementById("inv-category-filter");
+      const current = sel.value || "ALL";
+      const cats = [...new Set(inventory.map(i => i.category || "General"))].sort();
+      sel.innerHTML = `<option value="ALL">All Categories</option>` +
+        cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if ([...sel.options].some(o => o.value === current)) sel.value = current;
+    }
+
+    function getFilteredInventory() {
+      const q = (document.getElementById("inv-search").value || "").trim().toLowerCase();
+      const cat = document.getElementById("inv-category-filter").value || "ALL";
+      return inventory.filter(i => {
+        if (cat !== "ALL" && (i.category || "General") !== cat) return false;
+        const qty = Number(i.qty || 0);
+        const reorder = Number(i.reorder_level || 0);
+        if (invFilterStatus === "LOW" && qty >= 10) return false;
+        if (invFilterStatus === "REORDER" && qty >= reorder) return false;
+        if (invFilterStatus === "ZERO" && qty !== 0) return false;
+        if (q) {
+          const hay = `${i.sku || ""} ${i.name || ""} ${i.category || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
     function renderInventory() {
-      document.getElementById("inv-tbody").innerHTML = inventory.map(i => `
+      const rows = getFilteredInventory();
+      document.getElementById("inv-match-count").textContent = `${rows.length} of ${inventory.length} SKUs`;
+      document.getElementById("inv-tbody").innerHTML = rows.length ? rows.map(i => `
         <tr class="hover:bg-slate-50">
           <td class="px-4 py-3 font-mono text-xs font-bold">${escapeHtml(i.sku)}</td>
           <td class="px-4 py-3 font-medium">${escapeHtml(i.name)}</td>
@@ -447,12 +862,12 @@
           <td class="px-4 py-3 text-right tabular-nums text-slate-500">${i.reorder_level}</td>
           <td class="px-4 py-3 text-right tabular-nums">${fmtINR(i.unit_price)}</td>
           <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-            <button onclick="createStockReq('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}', 15, ${i.unit_price})" class="px-2 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">+15</button>
-            <button onclick="createStockReq('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}', -2, ${i.unit_price})" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">−2</button>
-            <button onclick="openSkuModal('UPDATE', '${escapeHtml(i.sku)}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100">Edit</button>
-            <button onclick="requestDeleteSku('${escapeHtml(i.sku)}', '${escapeHtml(i.name).replace(/'/g, "\\'")}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button>
+            <button type="button" data-inv-act="plus" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">+15</button>
+            <button type="button" data-inv-act="minus" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200">−2</button>
+            <button type="button" data-inv-act="edit" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100">Edit</button>
+            <button type="button" data-inv-act="delete" data-sku="${escapeHtml(i.sku)}" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button>
           </td>
-        </tr>`).join("");
+        </tr>`).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-slate-400">No SKUs match the current filters.</td></tr>`;
     }
 
     function openSkuModal(mode, skuCode = "") {
@@ -484,42 +899,77 @@
       document.getElementById("sku-modal").classList.add("hidden");
     }
 
-    async function requestDeleteSku(sku, name) {
+    async function requestDeleteSku(sku) {
+      const item = inventory.find(x => x.sku === sku);
+      const name = item?.name || sku;
       if (!confirm(`Queue deletion of ${sku} (${name}) for Manager approval?`)) return;
-      const r = await fetch("/api/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestedBy: currentUser?.name || "Associate",
-          title: `Delete SKU ${sku} (${name})`,
-          actions: [{ type: "DELETE_SKU", sku }],
-          amount: 0,
-        }),
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
-      toast(`Delete queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
-      await refreshData();
-      switchTab("tracker");
+      try {
+        const r = await fetch("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestedBy: currentUser?.name || "Associate",
+            title: `Delete SKU ${sku} (${name})`,
+            actions: [{ type: "DELETE_SKU", sku }],
+            amount: 0,
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+        toast(`Delete queued (${formatAlertSummary(data.notifyResults)})`);
+        await refreshData();
+        switchTab("tracker");
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+      }
     }
 
-    async function createStockReq(sku, name, delta, price) {
+    async function createStockReq(sku, delta) {
+      const item = inventory.find(x => x.sku === sku);
+      const name = item?.name || sku;
+      const price = Number(item?.unit_price || 0);
       const title = delta > 0 ? `Restock ${name} (${sku} +${delta})` : `Sale Entry: ${name} (${sku} ${delta})`;
-      const r = await fetch("/api/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestedBy: currentUser?.name || "Associate",
-          title,
-          changes: [{ sku, delta }],
-          amount: Math.abs(delta) * Number(price || 0),
-        }),
-      });
-      const data = await r.json();
-      if (!r.ok) return toast("Error: " + data.error, true);
-      toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
-      await refreshData();
-      switchTab("tracker");
+      try {
+        const r = await fetch("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestedBy: currentUser?.name || "Associate",
+            title,
+            changes: [{ sku, delta }],
+            amount: Math.abs(delta) * price,
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
+        toast(`Queued & alerted (${formatAlertSummary(data.notifyResults)})`);
+        await refreshData();
+        switchTab("tracker");
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+      }
+    }
+
+    function renderPayloadLines(payloadJson) {
+      try {
+        const p = JSON.parse(payloadJson || "{}");
+        const lines = [];
+        for (const a of p.actions || []) {
+          if (a.type === "CREATE_SKU") lines.push(`CREATE ${a.sku}: ${a.name || ""} (qty ${a.qty}, reorder ${a.reorder_level ?? 10}, ${fmtINR(a.unit_price)})`);
+          else if (a.type === "UPDATE_SKU") lines.push(`UPDATE ${a.sku}: ${JSON.stringify(a)}`);
+          else if (a.type === "DELETE_SKU") lines.push(`DELETE ${a.sku}`);
+          else if (a.type === "DELTA_STOCK") lines.push(`STOCK ${a.sku}: ${Number(a.delta) > 0 ? "+" : ""}${a.delta}`);
+        }
+        for (const c of p.changes || []) {
+          lines.push(`${c.sku}: ${Number(c.delta) > 0 ? "+" : ""}${c.delta} units${c.exists === false ? " (NEW SKU)" : ""}`);
+        }
+        if (p.invoice?.invoiceNo) {
+          lines.push(`Invoice: ${p.invoice.invoiceNo} · ${p.invoice.vendor || "Vendor"} · ${fmtINR(p.invoice.total)}`);
+        }
+        return lines;
+      } catch {
+        return [];
+      }
     }
 
     function renderTracker() {
@@ -542,8 +992,8 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <div class="flex justify-between items-start mb-4 gap-2">
               <div>
-                <span class="font-mono text-xs font-bold text-slate-500">APR-${r.id}</span>
-                <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${isApproved ? "bg-emerald-50 text-emerald-700" : isRejected ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}">${stName}</span>
+                <span class="font-mono text-xs font-bold text-slate-500">APR-${escapeHtml(r.id)}</span>
+                <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${isApproved ? "bg-emerald-50 text-emerald-700" : isRejected ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}">${escapeHtml(stName)}</span>
                 <h3 class="text-sm font-bold mt-1">${escapeHtml(r.title)}</h3>
                 <p class="text-xs text-slate-500">By ${escapeHtml(r.requested_by || "Associate")} &middot; ${fmtINR(r.amount)}</p>
               </div>
@@ -564,18 +1014,24 @@
       const box = document.getElementById("approvals-list");
       if (!isManager()) { box.innerHTML = ""; return; }
       const pending = requests.filter(r => normStatus(r.status) === "PENDING");
-      box.innerHTML = pending.length ? pending.map(r => `
-        <div id="apr-card-${r.token}" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="text-xs font-mono text-slate-500">APR-${r.id} &middot; ${escapeHtml(r.requested_by || "Associate")}</div>
-            <h3 class="text-base font-bold">${escapeHtml(r.title)}</h3>
-            <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${escapeHtml(r.target_server)}</p>
+      box.innerHTML = pending.length ? pending.map(r => {
+        const lines = renderPayloadLines(r.payload_json);
+        return `
+        <div id="apr-card-${escapeHtml(r.token)}" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-mono text-slate-500">APR-${escapeHtml(r.id)} &middot; ${escapeHtml(r.requested_by || "Associate")}</div>
+              <h3 class="text-base font-bold">${escapeHtml(r.title)}</h3>
+              <p class="text-xs text-slate-500">Value: ${fmtINR(r.amount)} &middot; Target: ${escapeHtml(r.target_server)}</p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button type="button" data-apr-act="approve" data-token="${escapeHtml(r.token)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
+              <button type="button" data-apr-act="reject" data-token="${escapeHtml(r.token)}" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
+            </div>
           </div>
-          <div class="flex gap-2 shrink-0">
-            <button onclick="decide('${r.token}','approve')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold">Approve &amp; Update DB</button>
-            <button onclick="decide('${r.token}','reject')" class="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold">Reject</button>
-          </div>
-        </div>`).join("") : `<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-400">No pending approvals.</div>`;
+          ${lines.length ? `<ul class="bg-slate-50 border border-slate-100 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-700 space-y-1">${lines.map(l => `<li>${escapeHtml(l)}</li>`).join("")}</ul>` : ""}
+        </div>`;
+      }).join("") : `<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-400">No pending approvals.</div>`;
     }
 
     async function decide(token, action) {
@@ -604,50 +1060,612 @@
     async function loadUsers() {
       const token = localStorage.getItem("sf_token");
       if (!token || !isManager()) return;
-      const r = await fetch("/api/users", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-      const data = await r.json().catch(() => ({}));
-      const rows = data.items || [];
-      document.getElementById("users-tbody").innerHTML = rows.length
-        ? rows.map(u => `
-            <tr class="hover:bg-slate-50">
-              <td class="px-4 py-3 font-medium">${escapeHtml(u.name)}</td>
-              <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(u.email)}</td>
-              <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${u.role === "manager" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}">${escapeHtml(u.role)}</span></td>
-              <td class="px-4 py-3 text-right"><button onclick="removeUser(${u.id}, '${escapeHtml(u.email)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button></td>
-            </tr>`).join("")
-        : `<tr><td colspan="4" class="px-4 py-6 text-center text-xs text-slate-400">No Oracle sf_users yet—create one above (demo logins remain active).</td></tr>`;
+      try {
+        const r = await fetch("/api/users", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+        const data = await r.json().catch(() => ({}));
+        usersList = data.items || [];
+        document.getElementById("users-tbody").innerHTML = usersList.length
+          ? usersList.map(u => `
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-medium">${escapeHtml(u.name)}</td>
+                <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(u.email)}</td>
+                <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${u.role === "manager" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}">${escapeHtml(u.role)}</span></td>
+                <td class="px-4 py-3 text-right"><button type="button" data-del-user="${escapeHtml(u.id)}" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Delete</button></td>
+              </tr>`).join("")
+          : `<tr><td colspan="4" class="px-4 py-6 text-center text-xs text-slate-400">No Oracle sf_users yet—create one above (demo logins remain active).</td></tr>`;
+      } catch (err) {
+        toast("Could not load users: " + err.message, true);
+      }
     }
 
-    async function removeUser(id, email) {
-      if (!confirm(`Delete user ${email}?`)) return;
+    async function removeUser(id) {
+      const user = usersList.find(u => String(u.id) === String(id));
+      const label = user?.email || `ID ${id}`;
+      if (!confirm(`Delete user ${label}?`)) return;
       const token = localStorage.getItem("sf_token");
-      const r = await fetch(`/api/users/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      if (!r.ok) return toast("Failed to delete user.", true);
-      toast(`Deleted ${email}`);
-      loadUsers();
+      try {
+        const r = await fetch(`/api/users/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+        if (!r.ok) return toast("Failed to delete user.", true);
+        toast(`Deleted ${label}`);
+        loadUsers();
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+      }
     }
 
-    // Bindings
+    // ================================================================
+    // INTERACTIVE MANAGER AI REPORT BUILDER + PDF EXPORT
+    // ================================================================
+
+    function loadReportHistory() {
+      try {
+        reportHistory = JSON.parse(localStorage.getItem(REPORT_HISTORY_KEY) || "[]");
+        if (!Array.isArray(reportHistory)) reportHistory = [];
+      } catch {
+        reportHistory = [];
+      }
+      renderReportHistorySelect();
+    }
+
+    function saveReportToHistory(report) {
+      reportHistory = [report, ...reportHistory.filter(r => r.id !== report.id)].slice(0, 10);
+      try {
+        localStorage.setItem(REPORT_HISTORY_KEY, JSON.stringify(reportHistory));
+      } catch {}
+      renderReportHistorySelect();
+    }
+
+    function renderReportHistorySelect() {
+      const wrap = document.getElementById("report-history-wrap");
+      const sel = document.getElementById("report-history-select");
+      if (!reportHistory.length) {
+        wrap.classList.add("hidden");
+        return;
+      }
+      wrap.classList.remove("hidden");
+      sel.innerHTML = `<option value="">Load previous report...</option>` +
+        reportHistory.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.id)} · ${escapeHtml(r.reportTitle).slice(0, 32)}</option>`).join("");
+      if (currentReport) sel.value = currentReport.id;
+    }
+
+    function setProgressStep(step) {
+      const states = [
+        { id: "rp-step-1", label: "1. Reading idea & planning SELECT" },
+        { id: "rp-step-2", label: "2. Executing on Oracle MCP DB" },
+        { id: "rp-step-3", label: "3. Grounding insights & charts" },
+      ];
+      states.forEach((st, i) => {
+        const el = document.getElementById(st.id);
+        const num = i + 1;
+        if (num < step) {
+          el.className = "inline-flex items-center gap-1.5 text-emerald-700 font-semibold";
+          el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> ${st.label} ✓`;
+        } else if (num === step) {
+          el.className = "inline-flex items-center gap-1.5 text-indigo-700 font-semibold";
+          el.innerHTML = `<span class="w-2 h-2 rounded-full bg-indigo-600 pulse-dot"></span> ${st.label}`;
+        } else {
+          el.className = "inline-flex items-center gap-1.5 text-slate-400 font-medium";
+          el.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-300"></span> ${st.label}`;
+        }
+      });
+    }
+
+    async function runReportGeneration(idea) {
+      const token = localStorage.getItem("sf_token");
+      if (!token) return toast("Please log in as Manager first.", true);
+      if (!idea.trim()) return toast("Please enter a report idea first.", true);
+
+      const btn = document.getElementById("report-generate-btn");
+      const refBtn = document.getElementById("rpt-refine-btn");
+      const prog = document.getElementById("report-progress");
+      btn.disabled = true;
+      btn.textContent = "Running SELECT & Building...";
+      if (refBtn) refBtn.disabled = true;
+      prog.classList.remove("hidden");
+      setProgressStep(1);
+
+      const t1 = setTimeout(() => setProgressStep(2), 1600);
+      const t2 = setTimeout(() => setProgressStep(3), 3800);
+
+      try {
+        const r = await fetch("/api/reports/generate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ idea }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || "Report generation failed");
+
+        currentReport = data;
+        reportSort = { col: null, dir: "ASC" };
+        reportFilterPill = { col: null, val: "ALL" };
+        reportChartType = data.chart?.type || "bar";
+        document.getElementById("rpt-search").value = "";
+        document.getElementById("rpt-manager-notes").value = data.managerNotes || "";
+        saveReportToHistory(data);
+        renderReport();
+        toast(`Report ${data.id} ready (${data.totalMatched} records queried)!`);
+      } catch (err) {
+        toast("Report error: " + err.message, true);
+      } finally {
+        clearTimeout(t1);
+        clearTimeout(t2);
+        btn.disabled = false;
+        btn.textContent = "Generate Interactive Report";
+        if (refBtn) refBtn.disabled = false;
+        prog.classList.add("hidden");
+      }
+    }
+
+    function statusBadgeHtml(val) {
+      const s = String(val ?? "").toUpperCase();
+      if (s === "OUT_OF_STOCK" || s === "OVERDUE" || s === "REJECTED" || s === "YES") {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">${escapeHtml(s.replaceAll("_", " "))}</span>`;
+      }
+      if (s === "LOW_STOCK" || s === "PENDING") {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">${escapeHtml(s.replaceAll("_", " "))}</span>`;
+      }
+      if (s === "HEALTHY" || s === "PAID" || s === "APPROVED" || s === "NO") {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">${escapeHtml(s.replaceAll("_", " "))}</span>`;
+      }
+      return escapeHtml(val ?? "");
+    }
+
+    function formatCell(col, val, currencyFields = []) {
+      if (val === null || val === undefined || val === "") return `<span class="text-slate-300">—</span>`;
+      if (currencyFields.includes(col) && !Number.isNaN(Number(val))) {
+        return `<span class="tabular-nums font-medium">${fmtINR(val)}</span>`;
+      }
+      if (["stock_status", "status", "is_overdue"].includes(col)) {
+        return statusBadgeHtml(val);
+      }
+      if (typeof val === "number") {
+        return `<span class="tabular-nums">${fmtNum(val)}</span>`;
+      }
+      return escapeHtml(val);
+    }
+
+    function getFilteredSortedReportRows() {
+      if (!currentReport) return [];
+      const q = (document.getElementById("rpt-search").value || "").trim().toLowerCase();
+      let rows = (currentReport.rows || []).filter(row => {
+        if (reportFilterPill.col && reportFilterPill.val !== "ALL") {
+          if (String(row[reportFilterPill.col] ?? "") !== reportFilterPill.val) return false;
+        }
+        if (q) {
+          const joined = Object.values(row).map(v => String(v ?? "")).join(" ").toLowerCase();
+          if (!joined.includes(q)) return false;
+        }
+        return true;
+      });
+      if (reportSort.col) {
+        const c = reportSort.col;
+        const desc = reportSort.dir === "DESC";
+        rows = [...rows].sort((a, b) => {
+          const av = a[c], bv = b[c];
+          const an = Number(av), bn = Number(bv);
+          if (av !== "" && bv !== "" && !Number.isNaN(an) && !Number.isNaN(bn)) {
+            return desc ? bn - an : an - bn;
+          }
+          return desc
+            ? String(bv ?? "").localeCompare(String(av ?? ""))
+            : String(av ?? "").localeCompare(String(bv ?? ""));
+        });
+      }
+      return rows;
+    }
+
+    function renderReportFilterPills() {
+      const container = document.getElementById("rpt-filter-pills");
+      if (!currentReport || !currentReport.rows?.length) { container.innerHTML = ""; return; }
+      const pillCol = ["stock_status", "status", "category", "role", "is_overdue", "vendor"].find(
+        c => currentReport.columns.includes(c)
+      );
+      if (!pillCol) { container.innerHTML = ""; return; }
+      const vals = [...new Set(currentReport.rows.map(r => String(r[pillCol] ?? "")).filter(Boolean))];
+      if (vals.length <= 1 || vals.length > 8) { container.innerHTML = ""; return; }
+
+      if (reportFilterPill.col !== pillCol) reportFilterPill = { col: pillCol, val: "ALL" };
+
+      container.innerHTML = [
+        `<button type="button" data-rpt-pill="ALL" class="px-2 py-1 rounded-lg text-[10px] font-semibold ${reportFilterPill.val === "ALL" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">All ${escapeHtml(prettyCol(pillCol))}</button>`,
+        ...vals.map(v => `<button type="button" data-rpt-pill="${escapeHtml(v)}" class="px-2 py-1 rounded-lg text-[10px] font-semibold ${reportFilterPill.val === v ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">${escapeHtml(v.replaceAll("_", " "))}</button>`)
+      ].join("");
+    }
+
+    function renderReportTable() {
+      if (!currentReport) return;
+      const cols = currentReport.columns || [];
+      const rows = getFilteredSortedReportRows();
+      document.getElementById("rpt-row-counter").textContent = `Showing ${rows.length} of ${currentReport.totalMatched} matched`;
+
+      document.getElementById("rpt-thead").innerHTML = `<tr>${cols.map(c => {
+        const isNumeric = rows.some(r => typeof r[c] === "number") || (currentReport.currencyFields || []).includes(c);
+        const arrow = reportSort.col === c ? (reportSort.dir === "ASC" ? " ↑" : " ↓") : "";
+        return `<th data-rpt-sort="${escapeHtml(c)}" class="px-4 py-3 cursor-pointer select-none hover:text-slate-900 whitespace-nowrap ${isNumeric ? "text-right" : ""}">${escapeHtml(prettyCol(c))}${arrow}</th>`;
+      }).join("")}</tr>`;
+
+      document.getElementById("rpt-tbody").innerHTML = rows.length
+        ? rows.map(row => `<tr class="hover:bg-slate-50">${cols.map(c => {
+            const isNumeric = typeof row[c] === "number" || (currentReport.currencyFields || []).includes(c);
+            return `<td class="px-4 py-2.5 ${isNumeric ? "text-right" : ""} whitespace-nowrap">${formatCell(c, row[c], currentReport.currencyFields)}</td>`;
+          }).join("")}</tr>`).join("")
+        : `<tr><td colspan="${Math.max(cols.length, 1)}" class="px-4 py-8 text-center text-xs text-slate-400">No rows match your filter.</td></tr>`;
+
+      renderReportChart(rows);
+    }
+
+    function renderReportChart(filteredRows = null) {
+      if (!currentReport) return;
+      const canvas = document.getElementById("report-chart");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (reportChart) { reportChart.destroy(); reportChart = null; }
+
+      document.getElementById("rpt-chart-title").textContent = currentReport.chart?.title || "Visualization";
+      document.querySelectorAll(".rpt-ct-btn").forEach(btn => {
+        const active = btn.dataset.chartType === reportChartType;
+        btn.className = `rpt-ct-btn px-2 py-0.5 rounded text-[10px] font-semibold ${active ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`;
+      });
+
+      const rows = (filteredRows || getFilteredSortedReportRows()).slice(0, 15);
+      if (!rows.length) return;
+      const lblField = currentReport.chart?.labelField || currentReport.columns[0];
+      const valField = currentReport.chart?.valueField || currentReport.columns[1];
+      const isCurrency = (currentReport.currencyFields || []).includes(valField);
+
+      const labels = rows.map(r => String(r[lblField] ?? "").slice(0, 22));
+      const values = rows.map(r => Number(r[valField]) || 0);
+
+      const chartJsType = reportChartType === "horizontalBar" ? "bar" : reportChartType;
+      const isPie = chartJsType === "doughnut";
+
+      reportChart = new Chart(ctx, {
+        type: chartJsType,
+        data: {
+          labels,
+          datasets: [{
+            label: prettyCol(valField),
+            data: values,
+            backgroundColor: isPie ? labels.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]) : (chartJsType === "line" ? "rgba(79,70,229,0.12)" : "#4f46e5"),
+            borderColor: chartJsType === "line" ? "#4f46e5" : (isPie ? "#fff" : "#4f46e5"),
+            borderWidth: chartJsType === "line" ? 2 : 1,
+            borderRadius: chartJsType === "bar" ? 6 : 0,
+            fill: chartJsType === "line",
+            tension: 0.35,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          indexAxis: reportChartType === "horizontalBar" ? "y" : "x",
+          plugins: {
+            legend: { display: isPie, position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } },
+            tooltip: {
+              callbacks: {
+                label: (item) => {
+                  const raw = item.raw;
+                  return `${prettyCol(valField)}: ${isCurrency ? fmtINR(raw) : fmtNum(raw)}`;
+                },
+              },
+            },
+          },
+          scales: isPie ? {} : {
+            y: { beginAtZero: true },
+            x: { beginAtZero: reportChartType === "horizontalBar" },
+          },
+        },
+      });
+    }
+
+    function renderReport() {
+      if (!currentReport) return;
+      document.getElementById("report-empty").classList.add("hidden");
+      document.getElementById("report-canvas").classList.remove("hidden");
+
+      document.getElementById("rpt-id-badge").textContent = currentReport.id;
+      document.getElementById("rpt-title").textContent = currentReport.reportTitle;
+      document.getElementById("rpt-subtitle").textContent = currentReport.subtitle;
+      document.getElementById("rpt-meta-time").textContent =
+        `Generated ${new Date(currentReport.generatedAt).toLocaleString("en-IN")} by ${currentReport.generatedBy || "Manager"}`;
+
+      document.getElementById("rpt-tables-badges").innerHTML = (currentReport.tablesQueried || [])
+        .map(t => `<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono text-[10px] font-semibold">${escapeHtml(t)}</span>`)
+        .join("");
+
+      document.getElementById("rpt-sql-code").textContent = currentReport.sqlPreview || "";
+      document.getElementById("rpt-sql-stats").textContent =
+        `${currentReport.totalMatched} matched / ${currentReport.sourceCount} scanned`;
+      document.getElementById("rpt-sql-explanation").textContent = currentReport.explanation || "";
+
+      document.getElementById("rpt-kpis").innerHTML = (currentReport.kpis || []).map(k => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">${escapeHtml(k.label)}</div>
+          <div class="text-xl sm:text-2xl font-bold tabular-nums text-slate-900 mt-1">${k.format === "currency" ? fmtINR(k.value) : fmtNum(k.value)}</div>
+          ${k.note ? `<div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(k.note)}</div>` : ""}
+        </div>`).join("");
+
+      document.getElementById("rpt-summary").textContent = currentReport.narrative?.executiveSummary || "";
+      document.getElementById("rpt-findings").innerHTML = (currentReport.narrative?.keyFindings || [])
+        .map(f => `<li>${escapeHtml(f)}</li>`).join("");
+
+      const prioStyle = p => {
+        const up = String(p || "MEDIUM").toUpperCase();
+        if (up === "HIGH") return "bg-rose-100 text-rose-700";
+        if (up === "LOW") return "bg-slate-100 text-slate-600";
+        return "bg-amber-100 text-amber-800";
+      };
+
+      document.getElementById("rpt-recommendations").innerHTML = (currentReport.narrative?.recommendations || [])
+        .map(rec => `
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-xs font-bold text-slate-900">${escapeHtml(rec.action)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${prioStyle(rec.priority)}">${escapeHtml(rec.priority || "MEDIUM")}</span>
+            </div>
+            ${rec.impact ? `<p class="text-[11px] text-slate-500">${escapeHtml(rec.impact)}</p>` : ""}
+          </div>`).join("");
+
+      renderReportFilterPills();
+      renderReportTable();
+
+      // Supporting cross-table views
+      const extBox = document.getElementById("rpt-extra-tables");
+      extBox.innerHTML = (currentReport.extraTables || []).map(ext => `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print-break-avoid">
+          <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700">${escapeHtml(ext.title)}</h4>
+              <span class="text-[10px] font-mono text-slate-400">${escapeHtml(ext.table)} · ${ext.totalMatched} matched</span>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                <tr>${(ext.columns || []).map(c => `<th class="px-4 py-2 whitespace-nowrap">${escapeHtml(prettyCol(c))}</th>`).join("")}</tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${(ext.rows || []).length
+                  ? ext.rows.map(r => `<tr>${(ext.columns || []).map(c => `<td class="px-4 py-2 whitespace-nowrap">${formatCell(c, r[c], ext.currencyFields)}</td>`).join("")}</tr>`).join("")
+                  : `<tr><td colspan="${Math.max((ext.columns || []).length, 1)}" class="px-4 py-4 text-center text-slate-400">No rows matched.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>`).join("");
+    }
+
+    function exportReportCsv() {
+      if (!currentReport) return;
+      const cols = currentReport.columns || [];
+      const rows = getFilteredSortedReportRows();
+      const csvEscape = v => `"${String(v ?? "").replaceAll('"', '""')}"`;
+      const csv = [
+        cols.map(csvEscape).join(","),
+        ...rows.map(r => cols.map(c => csvEscape(r[c])).join(",")),
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${currentReport.id}_${currentReport.table}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(`Exported ${rows.length} rows to CSV.`);
+    }
+
+    async function downloadReportPdf() {
+      if (!currentReport) return;
+      if (typeof html2pdf === "undefined") {
+        toast("PDF library failed to load—opening browser Print / Save as PDF instead.", true);
+        window.print();
+        return;
+      }
+
+      const btn = document.getElementById("btn-download-pdf");
+      btn.disabled = true;
+      btn.textContent = "Generating PDF...";
+      toast("Preparing formatted PDF report...");
+
+      try {
+        const rows = getFilteredSortedReportRows();
+        const chartImg = reportChart ? reportChart.toBase64Image("image/png", 1) : null;
+        const notes = document.getElementById("rpt-manager-notes").value.trim();
+        currentReport.managerNotes = notes;
+        saveReportToHistory(currentReport);
+
+        const formatPdfVal = (col, val, currFields = []) => {
+          if (val === null || val === undefined || val === "") return "—";
+          if (currFields.includes(col) && !Number.isNaN(Number(val))) return fmtINR(val);
+          if (typeof val === "number") return fmtNum(val);
+          return String(val);
+        };
+
+        const wrapper = document.createElement("div");
+        wrapper.style.width = "760px";
+        wrapper.style.padding = "24px";
+        wrapper.style.background = "#ffffff";
+        wrapper.style.color = "#0f172a";
+        wrapper.style.fontFamily = "'Inter', system-ui, -apple-system, sans-serif";
+        wrapper.style.fontSize = "11px";
+        wrapper.style.lineHeight = "1.45";
+
+        wrapper.innerHTML = `
+          <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; display:flex; justify-content:space-between; align-items:flex-end;">
+            <div>
+              <div style="font-size:10px; font-weight:700; color:#4f46e5; text-transform:uppercase; letter-spacing:0.08em;">StoreFlow AI · Executive Manager Report</div>
+              <h1 style="margin:4px 0 2px; font-size:20px; font-weight:800; color:#0f172a;">${escapeHtml(currentReport.reportTitle)}</h1>
+              <div style="font-size:11px; color:#64748b;">${escapeHtml(currentReport.subtitle)}</div>
+            </div>
+            <div style="text-align:right; font-size:10px; color:#475569;">
+              <div style="font-weight:700; color:#0f172a; font-family:monospace;">${escapeHtml(currentReport.id)}</div>
+              <div>${escapeHtml(new Date(currentReport.generatedAt).toLocaleString("en-IN"))}</div>
+              <div>By ${escapeHtml(currentReport.generatedBy || "Manager")}</div>
+            </div>
+          </div>
+
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:14px;">
+            <div style="font-size:9px; font-weight:700; text-transform:uppercase; color:#64748b; margin-bottom:3px;">Manager Request Idea</div>
+            <div style="font-size:11px; color:#0f172a;">${escapeHtml(currentReport.idea)}</div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(${Math.min((currentReport.kpis || []).length || 1, 4)}, 1fr); gap:8px; margin-bottom:16px; page-break-inside:avoid;">
+            ${(currentReport.kpis || []).map(k => `
+              <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; background:#fff;">
+                <div style="font-size:9px; font-weight:700; color:#64748b; text-transform:uppercase;">${escapeHtml(k.label)}</div>
+                <div style="font-size:16px; font-weight:800; color:#0f172a; margin-top:3px;">${escapeHtml(k.format === "currency" ? fmtINR(k.value) : fmtNum(k.value))}</div>
+                ${k.note ? `<div style="font-size:9px; color:#94a3b8; margin-top:2px;">${escapeHtml(k.note)}</div>` : ""}
+              </div>`).join("")}
+          </div>
+
+          <div style="margin-bottom:14px; page-break-inside:avoid;">
+            <h2 style="font-size:11px; font-weight:800; text-transform:uppercase; color:#334155; letter-spacing:0.05em; margin:0 0 5px;">Executive Summary</h2>
+            <p style="margin:0 0 8px; font-size:11px; color:#1e293b;">${escapeHtml(currentReport.narrative?.executiveSummary || "")}</p>
+            ${(currentReport.narrative?.keyFindings || []).length ? `
+              <div style="font-size:10px; font-weight:700; color:#475569; margin:6px 0 3px;">Key Findings</div>
+              <ul style="margin:0; padding-left:18px; color:#334155; font-size:10.5px;">
+                ${currentReport.narrative.keyFindings.map(f => `<li style="margin-bottom:2px;">${escapeHtml(f)}</li>`).join("")}
+              </ul>` : ""}
+          </div>
+
+          ${chartImg ? `
+            <div style="margin-bottom:16px; border:1px solid #e2e8f0; border-radius:8px; padding:12px; page-break-inside:avoid;">
+              <div style="font-size:10px; font-weight:700; text-transform:uppercase; color:#475569; margin-bottom:8px;">${escapeHtml(currentReport.chart?.title || "Data Visualization")}</div>
+              <img src="${chartImg}" style="width:100%; max-height:260px; object-fit:contain; display:block;" />
+            </div>` : ""}
+
+          ${(currentReport.narrative?.recommendations || []).length ? `
+            <div style="margin-bottom:16px; page-break-inside:avoid;">
+              <h2 style="font-size:11px; font-weight:800; text-transform:uppercase; color:#334155; letter-spacing:0.05em; margin:0 0 6px;">Recommended Actions</h2>
+              ${currentReport.narrative.recommendations.map(rec => `
+                <div style="border:1px solid #e2e8f0; border-left:3px solid ${String(rec.priority).toUpperCase() === "HIGH" ? "#e11d48" : String(rec.priority).toUpperCase() === "LOW" ? "#94a3b8" : "#f59e0b"}; border-radius:6px; padding:7px 10px; margin-bottom:5px; background:#fafafa;">
+                  <div style="font-weight:700; color:#0f172a; font-size:10.5px;">[${escapeHtml(rec.priority || "MEDIUM")}] ${escapeHtml(rec.action)}</div>
+                  ${rec.impact ? `<div style="color:#64748b; font-size:9.5px; margin-top:2px;">${escapeHtml(rec.impact)}</div>` : ""}
+                </div>`).join("")}
+            </div>` : ""}
+
+          <div style="margin-bottom:14px;">
+            <h2 style="font-size:11px; font-weight:800; text-transform:uppercase; color:#334155; letter-spacing:0.05em; margin:0 0 6px;">
+              Data Table — ${escapeHtml(currentReport.table)} (${rows.length} rows)
+            </h2>
+            <table style="width:100%; border-collapse:collapse; font-size:9.5px;">
+              <thead>
+                <tr style="background:#0f172a; color:#ffffff;">
+                  ${(currentReport.columns || []).map(c => `<th style="padding:6px 6px; text-align:left; font-weight:700; border:1px solid #0f172a;">${escapeHtml(prettyCol(c))}</th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map((r, i) => `
+                  <tr style="background:${i % 2 === 0 ? "#ffffff" : "#f8fafc"}; page-break-inside:avoid;">
+                    ${(currentReport.columns || []).map(c => `<td style="padding:5px 6px; border:1px solid #e2e8f0; color:#1e293b;">${escapeHtml(formatPdfVal(c, r[c], currentReport.currencyFields))}</td>`).join("")}
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+
+          ${(currentReport.extraTables || []).map(ext => `
+            <div style="margin-bottom:14px; page-break-inside:avoid;">
+              <h2 style="font-size:10.5px; font-weight:800; text-transform:uppercase; color:#334155; margin:0 0 5px;">${escapeHtml(ext.title)} (${ext.totalMatched} rows)</h2>
+              <table style="width:100%; border-collapse:collapse; font-size:9px;">
+                <thead>
+                  <tr style="background:#e2e8f0; color:#0f172a;">
+                    ${(ext.columns || []).map(c => `<th style="padding:5px; text-align:left; border:1px solid #cbd5e1;">${escapeHtml(prettyCol(c))}</th>`).join("")}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(ext.rows || []).map(r => `
+                    <tr>
+                      ${(ext.columns || []).map(c => `<td style="padding:4px 5px; border:1px solid #e2e8f0;">${escapeHtml(formatPdfVal(c, r[c], ext.currencyFields))}</td>`).join("")}
+                    </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>`).join("")}
+
+          ${notes ? `
+            <div style="margin-bottom:14px; border:1px solid #cbd5e1; border-radius:8px; padding:10px; background:#fefce8; page-break-inside:avoid;">
+              <div style="font-size:9px; font-weight:700; text-transform:uppercase; color:#854d0e; margin-bottom:3px;">Manager Notes</div>
+              <div style="font-size:10.5px; color:#1e293b; white-space:pre-wrap;">${escapeHtml(notes)}</div>
+            </div>` : ""}
+
+          <div style="background:#0f172a; color:#cbd5e1; border-radius:8px; padding:10px; page-break-inside:avoid;">
+            <div style="font-size:8.5px; font-weight:700; text-transform:uppercase; color:#34d399; margin-bottom:4px;">Executed Read-Only Oracle SELECT</div>
+            <pre style="margin:0; font-family:monospace; font-size:9px; color:#e0e7ff; white-space:pre-wrap;">${escapeHtml(currentReport.sqlPreview || "")}</pre>
+          </div>
+
+          <div style="margin-top:12px; padding-top:8px; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; font-size:9px; color:#94a3b8;">
+            <span>StoreFlow AI · Multi-MCP Oracle Autonomous AI DB</span>
+            <span>Confidential — Internal Store Operations</span>
+          </div>
+        `;
+
+        const safeSlug = String(currentReport.reportTitle || "report")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "")
+          .slice(0, 40);
+
+        await html2pdf().set({
+          margin: [8, 8, 8, 8],
+          filename: `${currentReport.id}_${safeSlug || "report"}.pdf`,
+          image: { type: "jpeg", quality: 0.96 },
+          html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+          pagebreak: { mode: ["css", "legacy"] },
+        }).from(wrapper).save();
+
+        toast(`Downloaded ${currentReport.id}.pdf!`);
+      } catch (err) {
+        console.error("PDF export failed:", err);
+        toast("PDF download failed: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Download PDF";
+      }
+    }
+
+    // ================================================================
+    // EVENT BINDINGS (Safe delegation — zero inline JS interpolation)
+    // ================================================================
+
+    document.querySelectorAll("[data-fill-email]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("login-email").value = btn.dataset.fillEmail;
+        document.getElementById("login-pass").value = btn.dataset.fillPass;
+      });
+    });
+
     document.getElementById("login-form").addEventListener("submit", async e => {
       e.preventDefault();
       const err = document.getElementById("login-err");
+      const btn = document.getElementById("login-btn");
       err.classList.add("hidden");
-      const r = await fetch("/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: document.getElementById("login-email").value,
-          password: document.getElementById("login-pass").value,
-        }),
-      });
-      const data = await r.json();
-      if (!r.ok) { err.textContent = data.error; err.classList.remove("hidden"); return; }
-      localStorage.setItem("sf_token", data.token);
-      enterApp(data.user);
-      await refreshData();
-      switchTab(isManager() ? "hub" : "tracker");
-      clearInterval(pollTimer);
-      pollTimer = setInterval(refreshData, 30000);
+      btn.disabled = true;
+      btn.textContent = "Signing in...";
+      try {
+        const r = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("login-email").value,
+            password: document.getElementById("login-pass").value,
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) { err.textContent = data.error || "Login failed"; err.classList.remove("hidden"); return; }
+        localStorage.setItem("sf_token", data.token);
+        enterApp(data.user);
+        clearInterval(pollTimer);
+        await refreshData();
+        pollTimer = setInterval(refreshData, 30000);
+      } catch (ex) {
+        err.textContent = "Network error: " + ex.message;
+        err.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sign In";
+      }
     });
 
     document.getElementById("logout-btn").addEventListener("click", () => {
@@ -655,10 +1673,85 @@
       currentUser = null;
       localStorage.removeItem("sf_token");
       document.getElementById("app-shell").classList.add("hidden");
+      resetDashboardState();
+      switchTab("hub");
       document.getElementById("login-screen").classList.remove("hidden");
     });
 
+    document.getElementById("btn-clear-chat").addEventListener("click", () => {
+      chatHistory = [];
+      renderChatThread(false);
+      toast("Conversation history cleared.");
+    });
+
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    document.querySelectorAll("[data-refresh-live]").forEach(b => b.addEventListener("click", refreshData));
+
+    // KPI click-through jumps to Inventory with filter applied
+    document.querySelectorAll("[data-kpi-jump]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        invFilterStatus = btn.dataset.kpiJump;
+        document.querySelectorAll(".inv-pill").forEach(p => {
+          const active = p.dataset.invStatus === invFilterStatus;
+          p.className = `inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold ${active ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`;
+        });
+        renderInventory();
+        switchTab("inventory");
+      });
+    });
+
+    // Quick-restock in low stock watchlist
+    document.getElementById("low-stock-panel").addEventListener("click", e => {
+      const btn = e.target.closest("[data-quick-restock]");
+      if (btn) createStockReq(btn.dataset.quickRestock, 15);
+    });
+
+    // Quick prompts on Command Hub
+    document.querySelectorAll("[data-quick-ask]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("ask-input").value = btn.dataset.quickAsk;
+        document.getElementById("ask-form").requestSubmit();
+      });
+    });
+
+    // Inventory controls & delegated actions
+    document.getElementById("btn-open-create-sku").addEventListener("click", () => openSkuModal("CREATE"));
+    document.getElementById("btn-cancel-sku").addEventListener("click", closeSkuModal);
+    document.getElementById("inv-search").addEventListener("input", renderInventory);
+    document.getElementById("inv-category-filter").addEventListener("change", renderInventory);
+    document.querySelectorAll(".inv-pill").forEach(p => {
+      p.addEventListener("click", () => {
+        invFilterStatus = p.dataset.invStatus;
+        document.querySelectorAll(".inv-pill").forEach(el => {
+          const active = el.dataset.invStatus === invFilterStatus;
+          el.className = `inv-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold ${active ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`;
+        });
+        renderInventory();
+      });
+    });
+
+    document.getElementById("inv-tbody").addEventListener("click", e => {
+      const btn = e.target.closest("[data-inv-act]");
+      if (!btn) return;
+      const { invAct, sku } = btn.dataset;
+      if (invAct === "plus") createStockReq(sku, 15);
+      else if (invAct === "minus") createStockReq(sku, -2);
+      else if (invAct === "edit") openSkuModal("UPDATE", sku);
+      else if (invAct === "delete") requestDeleteSku(sku);
+    });
+
+    // Approvals delegated actions
+    document.getElementById("approvals-list").addEventListener("click", e => {
+      const btn = e.target.closest("[data-apr-act]");
+      if (!btn) return;
+      decide(btn.dataset.token, btn.dataset.aprAct);
+    });
+
+    // Users delegated delete
+    document.getElementById("users-tbody").addEventListener("click", e => {
+      const btn = e.target.closest("[data-del-user]");
+      if (btn) removeUser(btn.dataset.delUser);
+    });
 
     document.getElementById("create-user-form").addEventListener("submit", async e => {
       e.preventDefault();
@@ -669,16 +1762,20 @@
         password: document.getElementById("u-pass").value,
         role: document.getElementById("u-role").value,
       };
-      const r = await fetch("/api/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(payload),
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) return toast(data.error || "Could not create user.", true);
-      e.target.reset();
-      toast(`Created ${payload.role} user: ${payload.email}`);
-      loadUsers();
+      try {
+        const r = await fetch("/api/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(data.error || "Could not create user.", true);
+        e.target.reset();
+        toast(`Created ${payload.role} user: ${payload.email}`);
+        loadUsers();
+      } catch (err) {
+        toast("Network error: " + err.message, true);
+      }
     });
 
     document.getElementById("sku-form").addEventListener("submit", async e => {
@@ -711,7 +1808,7 @@
         });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) return toast("Error: " + (data.error || "Failed"), true);
-        toast(`Queued & alerted (Email: ${data.notifyResults.email}, Slack: ${data.notifyResults.slack})`);
+        toast(`Queued & alerted (${formatAlertSummary(data.notifyResults)})`);
         await refreshData();
         switchTab("tracker");
       } catch (err) {
@@ -722,106 +1819,239 @@
     document.getElementById("excel-parse-btn").addEventListener("click", async () => {
       const file = document.getElementById("excel-file").files?.[0];
       if (!file) return toast("Choose an .xlsx or .csv file first.", true);
+      const btn = document.getElementById("excel-parse-btn");
       const box = document.getElementById("excel-preview");
+      btn.disabled = true;
       box.classList.remove("hidden");
       box.textContent = "Parsing Excel rows…";
-      const form = new FormData();
-      form.append("file", file);
-      const r = await fetch("/api/inventory/bulk-parse", { method: "POST", body: form });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) { box.textContent = "Error: " + (data.error || "Parse failed"); return; }
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const r = await fetch("/api/inventory/bulk-parse", { method: "POST", body: form });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) { box.textContent = "Error: " + (data.error || "Parse failed"); return; }
 
-      box.innerHTML = `
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-bold text-indigo-800">Ready: ${data.actions.length} CRUD row(s)</span>
-          <button id="submit-bulk-btn" class="px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Submit Bulk Request for Approval</button>
-        </div>
-        <div class="max-h-48 overflow-y-auto space-y-1 text-xs">
-          ${data.actions.map(a => `<div class="p-2 rounded-lg bg-slate-50 border border-slate-200 font-mono">${escapeHtml(a.type)} · ${escapeHtml(a.sku)} ${a.qty !== undefined ? `qty=${a.qty}` : ""} ${a.delta !== undefined ? `delta=${a.delta}` : ""} ${a.name ? `· ${escapeHtml(a.name)}` : ""}</div>`).join("")}
-        </div>`;
+        const warningsHtml = (data.warnings || []).length
+          ? `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-0.5">${data.warnings.map(w => `<div>⚠ ${escapeHtml(w)}</div>`).join("")}</div>`
+          : "";
 
-      document.getElementById("submit-bulk-btn").addEventListener("click", async () => {
-        const res = await fetch("/api/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            requestedBy: currentUser?.name || "Associate",
-            title: `Excel Bulk Upload (${data.actions.length} CRUD operations)`,
-            actions: data.actions,
-            amount: data.actions.reduce((s, a) => s + Number(a.qty || 0) * Number(a.unit_price || 0), 0),
-          }),
+        box.innerHTML = `
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="text-sm font-bold text-indigo-800">Ready: ${data.actions.length} CRUD row(s)</span>
+            <button id="submit-bulk-btn" class="px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Submit Bulk Request for Approval</button>
+          </div>
+          ${warningsHtml}
+          <div class="max-h-48 overflow-y-auto space-y-1 text-xs">
+            ${data.actions.map(a => `<div class="p-2 rounded-lg font-mono border ${a.type === "DELETE_SKU" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-slate-50 border-slate-200"}">${escapeHtml(a.type)} · ${escapeHtml(a.sku)} ${a.qty !== undefined ? `qty=${a.qty}` : ""} ${a.delta !== undefined ? `delta=${a.delta}` : ""} ${a.name ? `· ${escapeHtml(a.name)}` : ""}</div>`).join("")}
+          </div>`;
+
+        document.getElementById("submit-bulk-btn").addEventListener("click", async () => {
+          const res = await fetch("/api/requests", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              requestedBy: currentUser?.name || "Associate",
+              title: `Excel Bulk Upload (${data.actions.length} CRUD operations)`,
+              actions: data.actions,
+              amount: data.actions.reduce((s, a) => s + Number(a.qty || 0) * Number(a.unit_price || 0), 0),
+            }),
+          });
+          const out = await res.json().catch(() => ({}));
+          if (!res.ok) return toast("Error: " + (out.error || "Submit failed"), true);
+          box.classList.add("hidden");
+          document.getElementById("excel-file").value = "";
+          box.innerHTML = "";
+          toast(`Bulk upload queued (${data.actions.length} ops) & alerted!`);
+          await refreshData();
+          switchTab("tracker");
         });
-        const out = await res.json().catch(() => ({}));
-        if (!res.ok) return toast("Error: " + (out.error || "Submit failed"), true);
-        box.classList.add("hidden");
-        document.getElementById("excel-file").value = "";
-        box.innerHTML = "";
-        toast(`Bulk upload queued (${data.actions.length} ops) & alerted!`);
-        await refreshData();
-        switchTab("tracker");
-      });
+      } catch (err) {
+        box.textContent = "Network error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     document.getElementById("ask-form").addEventListener("submit", async e => {
       e.preventDefault();
-      // const q = document.getElementById("ask-input").value.trim() || "Give me today's store briefing.";
-      const q = document.getElementById("ask-input").value.trim() || "Give me today's store briefing.";
-      document.getElementById("ask-input").value = "";
-      const box = document.getElementById("statement-body");
-      box.textContent = "Calling Inventory, Invoices & Approvals MCP servers…";
-      const r = await fetch("/api/statement", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, requestedBy: currentUser?.name || "Store User" }),
-      });
-      const data = await r.json();
-      box.innerHTML = formatStatement(data.statement || data.error);
-      if (data.queued) {
-        toast("Action queued for approval!");
-        await refreshData();
+      const input = document.getElementById("ask-input");
+      const btn = document.getElementById("ask-btn");
+      const q = input.value.trim() || "Give me today's store briefing.";
+      input.value = "";
+      btn.disabled = true;
+      btn.textContent = "Thinking...";
+
+      const priorHistory = chatHistory.slice(-12).map(m => ({ role: m.role, text: m.text }));
+      chatHistory.push({ role: "user", text: q });
+      renderChatThread(true);
+
+      try {
+        const r = await fetch("/api/statement", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: q,
+            history: priorHistory,
+            requestedBy: currentUser?.name || "Store User",
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || "Request failed");
+
+        chatHistory.push({
+          role: "assistant",
+          text: data.statement || "No response.",
+          mode: data.mode || "QUERY",
+          modelUsed: data.modelUsed || "",
+          mcpToolsUsed: data.mcpToolsUsed || [],
+        });
+        renderChatThread(false);
+
+        if (data.queued) {
+          toast("Action queued for approval!");
+          await refreshData();
+        }
+      } catch (err) {
+        chatHistory.push({
+          role: "assistant",
+          text: `Error: ${err.message}`,
+          mode: "NEED_INFO",
+        });
+        renderChatThread(false);
+        toast("Command Hub error: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run MCP Hub";
       }
     });
 
     document.getElementById("parse-btn").addEventListener("click", async () => {
       const file = document.getElementById("invoice-file").files?.[0];
       if (!file) return toast("Select a PDF or image file first.", true);
+      const btn = document.getElementById("parse-btn");
       const box = document.getElementById("extracted-box");
+      btn.disabled = true;
+      btn.textContent = "Extracting...";
       box.textContent = "Extracting line items with Gemini Vision & checking Oracle AI DB…";
-      const form = new FormData();
-      form.append("invoice", file);
-      const r = await fetch("/api/upload-invoice", { method: "POST", body: form });
-      const ext = await r.json();
-      if (!r.ok) { box.textContent = "Error: " + ext.error; return; }
-      box.innerHTML = `
-        <div class="space-y-3 text-slate-800">
-          <div class="flex justify-between font-bold"><span>${escapeHtml(ext.invoiceNo)} · ${escapeHtml(ext.vendor)}</span><span>${fmtINR(ext.total)}</span></div>
-          ${(ext.items || []).map(it => `
-            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs gap-2">
-              <span><strong>${escapeHtml(it.sku)}</strong> ${it.name ? `· ${escapeHtml(it.name)}` : ""} (+${it.qtyDelta} units) ${it.exists === false ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">NEW SKU</span>` : ""}</span>
-              <span class="font-bold text-emerald-700 shrink-0">${it.currentQty} → ${it.afterQty}</span>
-            </div>`).join("")}
-          <button id="submit-inv-btn" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Submit Invoice for Approval</button>
-        </div>`;
-      document.getElementById("submit-inv-btn").addEventListener("click", async () => {
-        const res = await fetch("/api/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            requestedBy: currentUser?.name || "Associate",
-            title: `Post Invoice ${ext.invoiceNo} (${ext.vendor})`,
-            changes: (ext.items || []).map(i => ({ sku: i.sku, delta: i.qtyDelta, name: i.name, category: i.category, unitCost: i.unitCost, exists: i.exists })),
-            amount: ext.total || 0,
-            invoice: ext,
-          }),
+      try {
+        const form = new FormData();
+        form.append("invoice", file);
+        const r = await fetch("/api/upload-invoice", { method: "POST", body: form });
+        const ext = await r.json().catch(() => ({}));
+        if (!r.ok) { box.textContent = "Error: " + (ext.error || "Parse failed"); return; }
+        box.innerHTML = `
+          <div class="space-y-3 text-slate-800">
+            <div class="flex justify-between font-bold"><span>${escapeHtml(ext.invoiceNo)} · ${escapeHtml(ext.vendor)}</span><span>${fmtINR(ext.total)}</span></div>
+            ${(ext.items || []).map(it => `
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs gap-2">
+                <span><strong>${escapeHtml(it.sku)}</strong> ${it.name ? `· ${escapeHtml(it.name)}` : ""} (+${it.qtyDelta} units) ${it.exists === false ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">NEW SKU</span>` : ""}</span>
+                <span class="font-bold text-emerald-700 shrink-0">${it.currentQty} → ${it.afterQty}</span>
+              </div>`).join("")}
+            <button id="submit-inv-btn" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Submit Invoice for Approval</button>
+          </div>`;
+        document.getElementById("submit-inv-btn").addEventListener("click", async () => {
+          const res = await fetch("/api/requests", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              requestedBy: currentUser?.name || "Associate",
+              title: `Post Invoice ${ext.invoiceNo} (${ext.vendor})`,
+              changes: (ext.items || []).map(i => ({ sku: i.sku, delta: i.qtyDelta, name: i.name, category: i.category, unitCost: i.unitCost, exists: i.exists })),
+              amount: ext.total || 0,
+              invoice: ext,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) return toast("Error: " + (data.error || "Could not submit invoice"), true);
+          toast(`Invoice queued (${formatAlertSummary(data.notifyResults)})`);
+          document.getElementById("invoice-file").value = "";
+          box.innerHTML = `<span class="text-slate-400">Upload an invoice PDF/image to preview.</span>`;
+          await refreshData();
+          switchTab("tracker");
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) return toast("Error: " + (data.error || "Could not submit invoice"), true);
-        toast("Invoice queued & alerts sent via Email, Slack & WhatsApp!");
-        document.getElementById("invoice-file").value = "";
-        box.innerHTML = `<span class="text-slate-400">Upload an invoice PDF/image to preview.</span>`;
-        await refreshData();
-        switchTab("tracker");
+      } catch (err) {
+        box.textContent = "Network error: " + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Extract with Gemini Vision";
+      }
+    });
+
+    // AI Reports Tab Event Bindings
+    document.querySelectorAll("[data-report-idea]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("report-idea-input").value = btn.dataset.reportIdea;
+        runReportGeneration(btn.dataset.reportIdea);
       });
+    });
+
+    document.getElementById("report-form").addEventListener("submit", e => {
+      e.preventDefault();
+      runReportGeneration(document.getElementById("report-idea-input").value);
+    });
+
+    document.getElementById("rpt-refine-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const refineText = document.getElementById("rpt-refine-input").value.trim();
+      if (!refineText || !currentReport) return;
+      document.getElementById("rpt-refine-input").value = "";
+      const combined = `${currentReport.idea}\n\nRefinement requested by manager: ${refineText}`;
+      document.getElementById("report-idea-input").value = combined;
+      runReportGeneration(combined);
+    });
+
+    document.getElementById("report-history-select").addEventListener("change", e => {
+      const id = e.target.value;
+      const found = reportHistory.find(r => r.id === id);
+      if (!found) return;
+      currentReport = found;
+      reportSort = { col: null, dir: "ASC" };
+      reportFilterPill = { col: null, val: "ALL" };
+      reportChartType = found.chart?.type || "bar";
+      document.getElementById("rpt-search").value = "";
+      document.getElementById("rpt-manager-notes").value = found.managerNotes || "";
+      renderReport();
+    });
+
+    document.getElementById("btn-toggle-sql").addEventListener("click", () => {
+      document.getElementById("rpt-sql-panel").classList.toggle("hidden");
+    });
+
+    document.getElementById("btn-rerun-report").addEventListener("click", () => {
+      if (currentReport?.idea) runReportGeneration(currentReport.idea);
+    });
+
+    document.getElementById("btn-export-csv").addEventListener("click", exportReportCsv);
+    document.getElementById("btn-print-report").addEventListener("click", () => window.print());
+    document.getElementById("btn-download-pdf").addEventListener("click", downloadReportPdf);
+
+    document.getElementById("rpt-search").addEventListener("input", renderReportTable);
+
+    document.getElementById("rpt-filter-pills").addEventListener("click", e => {
+      const btn = e.target.closest("[data-rpt-pill]");
+      if (!btn) return;
+      reportFilterPill.val = btn.dataset.rptPill;
+      renderReportFilterPills();
+      renderReportTable();
+    });
+
+    document.getElementById("rpt-thead").addEventListener("click", e => {
+      const th = e.target.closest("[data-rpt-sort]");
+      if (!th) return;
+      const col = th.dataset.rptSort;
+      if (reportSort.col === col) {
+        reportSort.dir = reportSort.dir === "ASC" ? "DESC" : "ASC";
+      } else {
+        reportSort = { col, dir: "ASC" };
+      }
+      renderReportTable();
+    });
+
+    document.getElementById("rpt-chart-types").addEventListener("click", e => {
+      const btn = e.target.closest("[data-chart-type]");
+      if (!btn) return;
+      reportChartType = btn.dataset.chartType;
+      renderReportChart();
     });
 
     // Restore logged-in session across page refresh
@@ -833,9 +2063,8 @@
         if (!r.ok) { localStorage.removeItem("sf_token"); return; }
         const data = await r.json();
         enterApp(data.user);
-        await refreshData();
-        switchTab(isManager() ? "hub" : "tracker");
         clearInterval(pollTimer);
+        await refreshData();
         pollTimer = setInterval(refreshData, 30000);
       } catch {
         localStorage.removeItem("sf_token");

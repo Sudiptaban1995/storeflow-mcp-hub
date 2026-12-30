@@ -5,7 +5,7 @@ import crypto from "crypto";
 import * as XLSX from "xlsx";
 import "dotenv/config";
 import { ordsRequest } from "./db.js";
-import { callMcpTool, generateStatement, extractInvoiceFromFile } from "./orchestrator.js";
+import { callMcpTool, generateStatement, extractInvoiceFromFile, generateInteractiveReport } from "./orchestrator.js";
 import { sendApprovalAlerts } from "./notify.js";
 import {
   authenticateUser,
@@ -24,6 +24,14 @@ app.use(express.json());
 app.use(express.static("public"));
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
+if (!process.env.JWT_SECRET) {
+  console.warn("[SECURITY] JWT_SECRET is not set; using fallback dev secret.");
+}
+
+// Health check endpoint (matches render.yaml healthCheckPath: /health)
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok", uptime: Math.round(process.uptime()), timestamp: new Date().toISOString() });
+});
 
 function requireManager(req, res, next) {
   const header = req.headers.authorization || "";
@@ -51,10 +59,21 @@ function escapeHtml(str) {
 function summarizeActions(actions = [], changes = []) {
   const lines = [];
   for (const a of actions) {
-    if (a.type === "CREATE_SKU") lines.push(`CREATE ${a.sku}: ${a.name || a.category || "New Item"} (qty ${a.qty ?? 0}, ₹${a.unit_price ?? 0})`);
-    else if (a.type === "UPDATE_SKU") lines.push(`UPDATE ${a.sku}: ${a.name || ""} qty=${a.qty ?? "-"} price=₹${a.unit_price ?? "-"}`);
-    else if (a.type === "DELETE_SKU") lines.push(`DELETE ${a.sku}`);
-    else if (a.type === "DELTA_STOCK") lines.push(`STOCK ${a.sku}: ${Number(a.delta) > 0 ? "+" : ""}${a.delta} units`);
+    if (a.type === "CREATE_SKU") {
+      lines.push(`CREATE ${a.sku}: ${a.name || a.category || "New Item"} (qty ${a.qty ?? 0}, reorder ${a.reorder_level ?? 10}, ₹${a.unit_price ?? 0})`);
+    } else if (a.type === "UPDATE_SKU") {
+      const updates = [];
+      if (a.name !== undefined && a.name !== "") updates.push(`name="${a.name}"`);
+      if (a.category !== undefined && a.category !== "") updates.push(`category="${a.category}"`);
+      if (a.qty !== undefined) updates.push(`qty=${a.qty}`);
+      if (a.reorder_level !== undefined) updates.push(`reorder=${a.reorder_level}`);
+      if (a.unit_price !== undefined) updates.push(`price=₹${a.unit_price}`);
+      lines.push(`UPDATE ${a.sku}: ${updates.length ? updates.join(", ") : "no fields"}`);
+    } else if (a.type === "DELETE_SKU") {
+      lines.push(`DELETE ${a.sku}`);
+    } else if (a.type === "DELTA_STOCK") {
+      lines.push(`STOCK ${a.sku}: ${Number(a.delta) > 0 ? "+" : ""}${a.delta} units`);
+    }
   }
   if (!lines.length && changes.length) {
     for (const c of changes) {
@@ -94,16 +113,21 @@ async function queueApprovalRequest({ requestedBy, title, actions = [], changes 
 
 // --- Auth & User Management (Oracle sf_users + bcrypt + Demo Fallback) ---
 app.post("/api/login", async (req, res) => {
-  const { email, password } = req.body ?? {};
-  const user = await authenticateUser(email, password);
-  if (!user) return res.status(401).json({ error: "Invalid email or password" });
-  recordLoginForRole(user.role);
-  const token = jwt.sign(
-    { id: user.id, name: user.name, role: user.role, email: user.email, authProvider: user.authProvider },
-    JWT_SECRET,
-    { expiresIn: "12h" }
-  );
-  res.json({ token, user });
+  try {
+    const { email, password } = req.body ?? {};
+    const user = await authenticateUser(email, password);
+    if (!user) return res.status(401).json({ error: "Invalid email or password" });
+    recordLoginForRole(user.role);
+    const token = jwt.sign(
+      { id: user.id, name: user.name, role: user.role, email: user.email, authProvider: user.authProvider },
+      JWT_SECRET,
+      { expiresIn: "12h" }
+    );
+    res.json({ token, user });
+  } catch (err) {
+    console.error("[LOGIN] Error:", err);
+    res.status(500).json({ error: "Login failed: " + err.message });
+  }
 });
 
 app.get("/api/me", (req, res) => {
@@ -150,11 +174,35 @@ app.post("/api/invoices/poll-gmail", requireManager, async (_req, res) => {
   res.json(result);
 });
 
-// --- Command Hub AI Agent (Query + Mandatory-Field CRUD) ---
+// --- Manager Interactive AI Report Builder (Read-Only SELECT -> Report + PDF) ---
+app.post("/api/reports/generate", requireManager, async (req, res) => {
+  try {
+    const { idea } = req.body ?? {};
+    if (!idea || !String(idea).trim()) {
+      return res.status(400).json({ error: "Please enter a report idea or question." });
+    }
+    let users = [];
+    try {
+      users = await listUsers();
+    } catch (err) {
+      console.warn("[REPORT] Could not fetch sf_users:", err.message);
+    }
+    const report = await generateInteractiveReport(String(idea).trim(), {
+      users,
+      requestedBy: req.user?.name || req.user?.email || "Manager",
+    });
+    res.json(report);
+  } catch (err) {
+    console.error("[REPORT] Generation failed:", err);
+    res.status(500).json({ error: err.message || "Could not generate report." });
+  }
+});
+
+// --- Command Hub AI Agent (Multi-Turn Memory + Query + Mandatory-Field CRUD) ---
 app.post("/api/statement", async (req, res) => {
   try {
-    const { question, requestedBy = "Store User" } = req.body ?? {};
-    const plan = await generateStatement(question);
+    const { question, history = [], requestedBy = "Store User" } = req.body ?? {};
+    const plan = await generateStatement(question, { history });
 
     if (plan.mode === "ACTION" && plan.actions.length > 0) {
       const queued = await queueApprovalRequest({
@@ -166,7 +214,7 @@ app.post("/api/statement", async (req, res) => {
       return res.json({
         ...plan,
         queued,
-        statement: `${plan.statement}\n\nQueued for Manager Approval as **APR-${queued.created?.id ?? queued.token}** (Email: ${queued.notifyResults.email}, Slack: ${queued.notifyResults.slack}).`,
+        statement: `${plan.statement}\n\nQueued for Manager Approval as **APR-${queued.created?.id ?? queued.token}** (Email: ${queued.notifyResults.email}, Slack: ${queued.notifyResults.slack}, WhatsApp: ${queued.notifyResults.whatsapp}).`,
       });
     }
 
@@ -211,40 +259,82 @@ app.post("/api/inventory/bulk-parse", upload.single("file"), (req, res) => {
     const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
 
     const actions = [];
-    for (const r of rawRows) {
-      const op = String(r.action || r.ACTION || "").trim().toUpperCase();
-      const sku = String(r.sku || r.SKU || "").trim().toUpperCase();
+    const warnings = [];
+    for (let idx = 0; idx < rawRows.length; idx++) {
+      // Normalize headers to lowercase trimmed keys so Qty/QTY/qty all match
+      const r = {};
+      for (const [k, v] of Object.entries(rawRows[idx])) {
+        r[String(k).trim().toLowerCase()] = v;
+      }
+      const op = String(r.action || "").trim().toUpperCase();
+      const sku = String(r.sku || "").trim().toUpperCase();
       if (!sku || !op) continue;
 
+      const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+      const toNum = (v) => {
+        const n = Number(v);
+        return Number.isNaN(n) ? null : n;
+      };
+
       if (op === "CREATE") {
+        const qty = hasVal(r.qty) ? toNum(r.qty) : 0;
+        const reorder = hasVal(r.reorder_level) ? toNum(r.reorder_level) : 10;
+        const price = hasVal(r.unit_price) ? toNum(r.unit_price) : 0;
+        if (qty === null || reorder === null || price === null || qty < 0 || reorder < 0 || price < 0) {
+          warnings.push(`Row ${idx + 2} (${sku}): skipped due to invalid negative/non-numeric value.`);
+          continue;
+        }
         actions.push({
           type: "CREATE_SKU",
           sku,
-          name: String(r.name || r.NAME || `${r.category || "Item"} (${sku})`).trim(),
-          category: String(r.category || r.CATEGORY || "General").trim(),
-          qty: Number(r.qty ?? r.QTY ?? 0) || 0,
-          reorder_level: Number(r.reorder_level ?? r.REORDER_LEVEL ?? 10) || 10,
-          unit_price: Number(r.unit_price ?? r.UNIT_PRICE ?? 0) || 0,
+          name: String(r.name || `${r.category || "Item"} (${sku})`).trim(),
+          category: String(r.category || "General").trim(),
+          qty,
+          reorder_level: reorder,
+          unit_price: price,
         });
       } else if (op === "UPDATE") {
         const obj = { type: "UPDATE_SKU", sku };
-        if (r.name !== "") obj.name = String(r.name).trim();
-        if (r.category !== "") obj.category = String(r.category).trim();
-        if (r.qty !== "") obj.qty = Number(r.qty);
-        if (r.reorder_level !== "") obj.reorder_level = Number(r.reorder_level);
-        if (r.unit_price !== "") obj.unit_price = Number(r.unit_price);
+        if (hasVal(r.name)) obj.name = String(r.name).trim();
+        if (hasVal(r.category)) obj.category = String(r.category).trim();
+        if (hasVal(r.qty)) {
+          const n = toNum(r.qty);
+          if (n === null || n < 0) { warnings.push(`Row ${idx + 2} (${sku}): invalid qty.`); continue; }
+          obj.qty = n;
+        }
+        if (hasVal(r.reorder_level)) {
+          const n = toNum(r.reorder_level);
+          if (n === null || n < 0) { warnings.push(`Row ${idx + 2} (${sku}): invalid reorder_level.`); continue; }
+          obj.reorder_level = n;
+        }
+        if (hasVal(r.unit_price)) {
+          const n = toNum(r.unit_price);
+          if (n === null || n < 0) { warnings.push(`Row ${idx + 2} (${sku}): invalid unit_price.`); continue; }
+          obj.unit_price = n;
+        }
         actions.push(obj);
       } else if (op === "DELTA") {
-        actions.push({ type: "DELTA_STOCK", sku, delta: Number(r.qty ?? r.delta ?? 0) });
+        const rawDelta = hasVal(r.qty) ? r.qty : hasVal(r.delta) ? r.delta : "";
+        const delta = toNum(rawDelta);
+        if (!hasVal(rawDelta) || delta === null || delta === 0) {
+          warnings.push(`Row ${idx + 2} (${sku}): DELTA requires non-zero qty or delta.`);
+          continue;
+        }
+        actions.push({ type: "DELTA_STOCK", sku, delta });
       } else if (op === "DELETE") {
         actions.push({ type: "DELETE_SKU", sku });
+      } else {
+        warnings.push(`Row ${idx + 2} (${sku}): unknown action "${op}".`);
       }
     }
 
     if (!actions.length) {
-      return res.status(400).json({ error: "No valid rows found. Use action: CREATE, UPDATE, DELTA, or DELETE with a sku column." });
+      return res.status(400).json({
+        error: "No valid rows found. Use action: CREATE, UPDATE, DELTA, or DELETE with a sku column.",
+        warnings,
+      });
     }
-    res.json({ actions });
+    res.json({ actions, warnings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -437,6 +527,8 @@ async function handleDecision(token, decision) {
       amount: row.amount,
       status: decision,
       stage: "COMPLETED",
+      created_at: row.created_at ?? null,
+      decided_at: new Date().toISOString(),
     },
   });
 

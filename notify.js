@@ -1,10 +1,26 @@
 import nodemailer from "nodemailer";
 import "dotenv/config";
 
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function escapeSlackText(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 export async function sendApprovalAlerts({ id, token, title, summary, amount }) {
-  const base = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const base = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
   const reviewUrl = `${base}/review/${encodeURIComponent(token)}`;
-  const formattedAmount = Number(amount).toLocaleString("en-IN");
+  const formattedAmount = Number(amount || 0).toLocaleString("en-IN");
   const textMsg =
     `StoreFlow AI Approval (${id})\n` +
     `${title}\n${summary}\nValue: ₹${formattedAmount}\n` +
@@ -13,7 +29,7 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
   const results = { email: "skipped", slack: "skipped", whatsapp: "skipped" };
 
   // 1. Email (Gmail App Password) with 5s timeout so Render doesn't hang
- if (process.env.ENABLE_EMAIL_ALERTS === "true" && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MANAGER_EMAIL) {
+  if (process.env.ENABLE_EMAIL_ALERTS === "true" && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MANAGER_EMAIL) {
     try {
       const transporter = nodemailer.createTransport({
         service: "gmail",
@@ -27,11 +43,11 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
         to: process.env.MANAGER_EMAIL,
         subject: `[Action Required] Approve ${id}: ${title}`,
         html: `
-          <h3>${title}</h3>
-          <p>${summary.replace(/\n/g, "<br/>")}</p>
-          <p><strong>Est. Value:</strong> ₹${formattedAmount}</p>
+          <h3>${escapeHtml(title)}</h3>
+          <p>${escapeHtml(summary).replace(/\n/g, "<br/>")}</p>
+          <p><strong>Est. Value:</strong> ₹${escapeHtml(formattedAmount)}</p>
           <p>
-            <a href="${reviewUrl}" style="background:#0f172a;color:#fff;padding:10px 18px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:600;">Review &amp; Approve / Reject</a>
+            <a href="${escapeHtml(reviewUrl)}" style="background:#0f172a;color:#fff;padding:10px 18px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:600;">Review &amp; Approve / Reject</a>
           </p>`,
       });
       results.email = "sent";
@@ -47,8 +63,9 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: `*StoreFlow AI Approval (${id})*\n>${title}\n>${summary}\n>Value: ₹${formattedAmount}\n<${reviewUrl}|Review &amp; Approve / Reject>`,
+          text: `*StoreFlow AI Approval (${escapeSlackText(id)})*\n>${escapeSlackText(title)}\n>${escapeSlackText(summary).replace(/\n/g, "\n>")}\n>Value: ₹${formattedAmount}\n<${reviewUrl}|Review & Approve / Reject>`,
         }),
+        signal: AbortSignal.timeout(8000),
       });
       results.slack = r.ok ? "sent" : `error: ${r.status}`;
     } catch (e) {
@@ -79,6 +96,7 @@ export async function sendApprovalAlerts({ id, token, title, summary, amount }) 
             "Content-Type": "application/x-www-form-urlencoded",
           },
           body: form.toString(),
+          signal: AbortSignal.timeout(8000),
         }
       );
       results.whatsapp = r.ok ? "sent" : `error: ${r.status}`;
