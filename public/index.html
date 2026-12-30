@@ -177,6 +177,8 @@
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btn-install-app" title="Install StoreFlow AI as an app"
+            class="hidden px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shadow-sm transition items-center gap-1">⬇ <span class="hidden sm:inline">Install App</span></button>
           <button type="button" id="btn-theme-toggle" title="Toggle Dark / Light Mode"
             class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-sm hover:bg-slate-100 transition">🌙</button>
           <button type="button" id="btn-notif-bell" title="Notifications"
@@ -2604,6 +2606,46 @@
     });
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    // In-app PWA Install Button (beforeinstallprompt + iOS Safari fallback hint)
+    let deferredInstallPrompt = null;
+    const installBtn = document.getElementById("btn-install-app");
+    const isStandalone = window.matchMedia?.("(display-mode: standalone)")?.matches || window.navigator.standalone === true;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+    if (installBtn && !isStandalone) {
+      if (isIos) {
+        installBtn.classList.remove("hidden");
+        installBtn.classList.add("inline-flex");
+      }
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        installBtn.classList.remove("hidden");
+        installBtn.classList.add("inline-flex");
+      });
+      window.addEventListener("appinstalled", () => {
+        deferredInstallPrompt = null;
+        installBtn.classList.add("hidden");
+        installBtn.classList.remove("inline-flex");
+        toast("StoreFlow AI installed on your device!");
+      });
+      installBtn.addEventListener("click", async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          if (choice?.outcome === "accepted") {
+            installBtn.classList.add("hidden");
+            installBtn.classList.remove("inline-flex");
+          }
+          deferredInstallPrompt = null;
+        } else if (isIos) {
+          toast("On iPhone/iPad: tap Share (↑) → Add to Home Screen.");
+        } else {
+          toast("Use your browser menu (⋮) → Install StoreFlow AI.");
+        }
+      });
     }
 
     // Restore logged-in session across page refresh

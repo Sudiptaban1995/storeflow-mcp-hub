@@ -1,5 +1,5 @@
 // Lightweight network-first service worker — never caches /api/* so Oracle DB data stays live
-const CACHE_NAME = "storeflow-shell-v2";
+const CACHE_NAME = "storeflow-shell-v3";
 const SHELL_ASSETS = ["/", "/css/app.css?v=2", "/js/productArt.js", "/js/pos.js", "/js/ops.js", "/icons/icon.svg", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
